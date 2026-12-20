@@ -7,7 +7,7 @@
 4. Espere a janela preta terminar (instala yt-dlp e ffmpeg sozinho, sem precisar de administrador).
 5. Vai abrir uma janela com 3 passos para adicionar ao navegador:
    **Abrir extensões** → ligar o **Modo do desenvolvedor** → **Carregar sem compactação** e colar o caminho (já vem copiado).
-6. Quando aparecer **"Pronto!"**, é só usar: procure a seta **↓** nos posts do Instagram, X, Reddit e YouTube.
+6. Quando aparecer **"Pronto!"**, é só usar: procure a seta **↓** nos posts do Instagram, X, Reddit, YouTube e TikTok.
 
 Funciona no Chrome, Edge, Brave, Opera e Vivaldi (Windows). Depois de instalada, a extensão **se atualiza sozinha**.
 
@@ -15,7 +15,7 @@ Funciona no Chrome, Edge, Brave, Opera e Vivaldi (Windows). Depois de instalada,
 <summary>Firefox</summary>
 
 Use o `media-downloader-firefox-…zip`: em `about:debugging#/runtime/this-firefox` → **Carregar extensão temporária** → escolha o zip.
-Rode também o `INSTALAR.bat` do pacote principal para o helper (YouTube).
+Rode também o `INSTALAR.bat` do pacote principal para o helper (YouTube/TikTok).
 </details>
 
 ---

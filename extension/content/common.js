@@ -49,6 +49,13 @@
   .mdl-short{display:flex;flex-direction:column;align-items:center;gap:4px;font:400 12px/18px "Roboto","Arial",sans-serif;color:var(--yt-spec-text-primary,#f1f1f1)}
   .mdl-btn.mdl-yts{width:48px;height:48px;background:var(--yt-spec-badge-chip-background,rgba(255,255,255,.1));color:var(--yt-spec-text-primary,#f1f1f1)}
   .mdl-btn.mdl-yts svg{width:24px;height:24px}
+  /* TikTok: fills the cloned native Save circle (48px feed / 20px floating bar) */
+  .mdl-btn.mdl-tt{width:100%;height:100%;border-radius:inherit;background:transparent}
+  .mdl-btn.mdl-tt:hover{background:transparent}
+  .mdl-btn.mdl-tt:active{transform:scale(.9)}
+  .mdl-btn.mdl-tt svg{width:var(--mdl-tti,21px);height:var(--mdl-tti,21px);stroke-width:2.8}
+  .mdl-wrap.mdl-ttw{display:block}
+  .mdl-ttc{cursor:pointer}
   /* Reddit action row pill (inside shreddit-post shadow root) */
   .mdl-btn.mdl-rd{width:auto;height:var(--size-button-sm-h,32px);padding:0 12px 0 10px;gap:6px;
     font:var(--font-button-sm,600 12px/16px system-ui,sans-serif);white-space:nowrap;
@@ -205,7 +212,7 @@
   });
 
   /* ---------------- settings: synchronous snapshot read straight from storage ---------------- */
-  const DEFAULT_S = { buttons: { instagram: true, twitter: true, reddit: true, youtube: true }, carousel: 'current' };
+  const DEFAULT_S = { buttons: { instagram: true, twitter: true, reddit: true, youtube: true, tiktok: true }, carousel: 'current' };
   let S = DEFAULT_S;
   const ready = api.storage.sync.get(null).then((s) => {
     S = { ...DEFAULT_S, ...s, buttons: { ...DEFAULT_S.buttons, ...(s.buttons || {}) } };

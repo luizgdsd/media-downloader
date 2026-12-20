@@ -1,7 +1,7 @@
 import { api, getSettings, setSettings } from '../shared/settings.js';
 
 const $ = (s) => document.querySelector(s);
-const SITE = { instagram: 'IG', twitter: 'X', reddit: 'Reddit', youtube: 'YT', web: 'Web' };
+const SITE = { instagram: 'IG', twitter: 'X', reddit: 'Reddit', youtube: 'YT', tiktok: 'TikTok', web: 'Web' };
 
 function destLabel(s) {
   if (s.destMode === 'ask') return 'Perguntar sempre';

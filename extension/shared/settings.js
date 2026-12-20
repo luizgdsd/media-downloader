@@ -24,7 +24,7 @@ export const DEFAULTS = {
   filenamePattern: '{site}_{author}_{id}',
   notify: true,
   autoUpdate: true,
-  buttons: { instagram: true, twitter: true, reddit: true, youtube: true }
+  buttons: { instagram: true, twitter: true, reddit: true, youtube: true, tiktok: true }
 };
 
 export async function getSettings() {
@@ -40,7 +40,8 @@ export const SITE_ORIGINS = [
   '*://*.instagram.com/*', '*://*.cdninstagram.com/*', '*://*.fbcdn.net/*',
   '*://*.x.com/*', '*://*.twitter.com/*', '*://*.twimg.com/*',
   '*://*.reddit.com/*', '*://*.redd.it/*', '*://*.redditmedia.com/*', '*://*.imgur.com/*',
-  '*://*.youtube.com/*'
+  '*://*.youtube.com/*',
+  '*://*.tiktok.com/*', '*://*.tiktokcdn.com/*', '*://*.tiktokcdn-us.com/*', '*://*.tiktokcdn-eu.com/*'
 ];
 
 export async function hasSitePermissions() {

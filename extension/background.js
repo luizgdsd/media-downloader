@@ -117,7 +117,7 @@ async function worker(op, data) {
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
-const SITE_LABEL = { instagram: 'instagram', twitter: 'x', reddit: 'reddit', youtube: 'youtube', web: 'web' };
+const SITE_LABEL = { instagram: 'instagram', twitter: 'x', reddit: 'reddit', youtube: 'youtube', tiktok: 'tiktok', web: 'web' };
 
 function sanitize(s, max = 120) {
   return String(s ?? '')
@@ -170,7 +170,8 @@ function extFromUrl(url, fallback) {
     const fmt = u.searchParams.get('format');
     if (fmt) return fmt.toLowerCase();
     const m = u.pathname.match(/\.([a-z0-9]{2,5})$/i);
-    if (m) return m[1].toLowerCase();
+    // only real media extensions (TikTok CDN paths can end in "~tplv-...-origin.image")
+    if (m && /^(jpe?g|png|gif|webp|avif|heic|bmp|mp4|m4v|mov|webm|mkv|m4a|mp3|ogg|wav)$/i.test(m[1])) return m[1].toLowerCase();
   } catch {}
   return fallback;
 }
@@ -466,10 +467,10 @@ async function downloadPayload(payload, sender) {
     if (payload.fallbackItems?.length) {
       // degrade gracefully (e.g. Reddit video without audio)
       const res = await downloadItems(settings, { ...payload, items: payload.fallbackItems }, meta, tabId);
-      return { ...res, warning: 'Helper não instalado: vídeo salvo sem áudio. Instale o helper para áudio + máxima qualidade.' };
+      return { ...res, warning: payload.fallbackWarning || 'Helper não instalado: vídeo salvo sem áudio. Instale o helper para áudio + máxima qualidade.' };
     }
     api.tabs.create({ url: api.runtime.getURL('options/options.html#helper-setup') });
-    throw new Error('Para baixar do YouTube falta instalar o helper — abri o passo a passo numa nova aba.');
+    throw new Error('Para baixar vídeos do YouTube/TikTok falta instalar o helper — abri o passo a passo numa nova aba.');
   }
 
   return downloadItems(settings, payload, meta, tabId);
@@ -665,7 +666,7 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
   let host = 'web';
   try { host = new URL(info.pageUrl || src).hostname.replace(/^www\./, ''); } catch {}
   const site = /instagram/.test(host) ? 'instagram' : /(x|twitter)\.com/.test(host) ? 'twitter'
-    : /reddit/.test(host) ? 'reddit' : /youtube/.test(host) ? 'youtube' : 'web';
+    : /reddit/.test(host) ? 'reddit' : /youtube/.test(host) ? 'youtube' : /tiktok/.test(host) ? 'tiktok' : 'web';
   const kind = info.mediaType === 'image' ? (extFromUrl(src, '') === 'gif' ? 'gif-file' : 'image') : 'video';
   try {
     await downloadPayload({

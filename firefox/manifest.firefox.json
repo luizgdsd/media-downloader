@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "media downloader",
   "short_name": "media downloader",
-  "version": "1.1.1",
-  "description": "Baixe fotos, vídeos e GIFs do Instagram, X, Reddit e YouTube na maior qualidade, preservando o formato.",
+  "version": "1.2.0",
+  "description": "Baixe fotos, vídeos e GIFs do Instagram, X, Reddit, YouTube e TikTok na maior qualidade, preservando o formato.",
   "browser_specific_settings": {
     "gecko": {
       "id": "media-downloader@local",
@@ -55,6 +55,10 @@
     "*://*.redditmedia.com/*",
     "*://*.imgur.com/*",
     "*://*.youtube.com/*",
+    "*://*.tiktok.com/*",
+    "*://*.tiktokcdn.com/*",
+    "*://*.tiktokcdn-us.com/*",
+    "*://*.tiktokcdn-eu.com/*",
     "https://api.github.com/*",
     "<all_urls>"
   ],
@@ -108,6 +112,26 @@
       "js": [
         "content/common.js",
         "content/youtube.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.tiktok.com/*"
+      ],
+      "js": [
+        "content/tiktok-hook.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.tiktok.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/tiktok.js"
       ],
       "run_at": "document_idle"
     }

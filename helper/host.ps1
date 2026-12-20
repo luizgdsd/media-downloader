@@ -234,7 +234,15 @@ function Job-YtDlp($msg) {
   } else {
     $format = 'bv*+ba/b'
   }
-  if ($msg.codec -eq 'h264') { $sort = 'vcodec:h264,res,fps,acodec:m4a' } else { $sort = 'res,fps,ext:mp4:m4a' }
+  $res = 'res'
+  if ([string]$msg.url -match '^https?://([\w-]+\.)?tiktok\.com/') {
+    # TikTok: single-file renditions; never the watermarked "download" one.
+    # Videos are portrait (720p = 720x1080), so a height filter would never match:
+    # limit by the short side through the sort instead (res:H = best up to H, else smallest).
+    $format = 'b[format_id!=download][format_note!*=?watermark]/b'
+    if ($h -and $h -ne 'max') { $res = "res:$h" }
+  }
+  if ($msg.codec -eq 'h264') { $sort = "vcodec:h264,$res,fps,acodec:m4a" } else { $sort = "$res,fps,ext:mp4:m4a" }
 
   $a = @('--newline', '--progress', '--no-playlist', '--no-mtime', '--windows-filenames',
     '-f', $format, '-S', $sort,
@@ -262,7 +270,12 @@ function Job-YtDlp($msg) {
   if ($r.code -ne 0 -or -not $script:final) {
     $err = ($r.stderr -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -Last 1)
     if (-not $err) { $err = "yt-dlp terminou com codigo $($r.code)" }
-    throw ($err -replace '^ERROR:\s*', '')
+    $err = ($err -replace '^ERROR:\s*', '') -replace ';\s*please report this issue.*$', ''
+    # TikTok photo post (slideshow) sent here: yt-dlp has no video for it
+    if ([string]$msg.url -match 'tiktok\.com/' -and ($err -match 'No video formats found' -or [string]$msg.url -match '/photo/\d')) {
+      $err = 'Este post do TikTok nao tem video (post de fotos). Recarregue a pagina e tente de novo.'
+    }
+    throw $err.Trim()
   }
   Send-Message @{ type = 'done'; ok = $true; file = $script:final }
 }

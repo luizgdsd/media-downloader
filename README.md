@@ -5,7 +5,7 @@
 <h1 align="center">media downloader</h1>
 
 <p align="center">
-  Baixe fotos, vídeos e GIFs do <b>Instagram</b>, <b>X</b>, <b>Reddit</b> e <b>YouTube</b> com um clique —
+  Baixe fotos, vídeos e GIFs do <b>Instagram</b>, <b>X</b>, <b>Reddit</b>, <b>YouTube</b> e <b>TikTok</b> com um clique —
   sempre na maior qualidade e no formato certo.
 </p>
 
@@ -43,6 +43,7 @@ Um botão de seta **↓** aparece ao lado dos botões de curtir/compartilhar de 
 | GIF do X / Reddit | `.gif` animado de verdade (ou o `.mp4` original) |
 | Vídeo | `.mp4` na maior resolução (ou no limite que você escolher) |
 | YouTube / Shorts | `.mp4` com vídeo + áudio na maior qualidade |
+| TikTok | vídeo `.mp4` **sem marca d'água** na maior qualidade · posts de fotos: todas as imagens |
 | Galerias / carrosséis | todas as fotos de uma vez, em paralelo |
 
 Funciona no **Chrome, Edge, Brave, Opera e Vivaldi** (Windows). Firefox: veja abaixo.
@@ -58,7 +59,7 @@ Funciona no **Chrome, Edge, Brave, Opera e Vivaldi** (Windows). Firefox: veja ab
 
 - **Extensão** (`extension/`, Manifest V3): injeta os botões, encontra a mídia original de cada post e baixa.
   Converte para PNG/GIF no próprio navegador.
-- **Helper** (`helper/`): um pequeno programa local usado só quando necessário — downloads do YouTube
+- **Helper** (`helper/`): um pequeno programa local usado só quando necessário — downloads do YouTube e TikTok
   (yt-dlp + ffmpeg), vídeos do Reddit com áudio, pasta personalizada e atualizações. **Não fica rodando em
   segundo plano**: abre quando a extensão pede algo e fecha em seguida. Downloads longos rodam num processo
   próprio, então não são cortados se o navegador suspender a extensão.
@@ -74,7 +75,7 @@ item visível · padrão do nome do arquivo · botões por site.
 Baixe `media-downloader-firefox-vX.Y.Z.zip` da Release:
 - Teste rápido: `about:debugging#/runtime/this-firefox` → **Carregar extensão temporária** → escolha o zip.
 - Permanente: Firefox Developer Edition / Nightly / LibreWolf com `xpinstall.signatures.required = false`.
-- Rode o `INSTALAR.bat` também, para o helper (YouTube).
+- Rode o `INSTALAR.bat` também, para o helper (YouTube/TikTok).
 
 ## Para desenvolvedores
 
