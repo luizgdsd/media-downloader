@@ -27,6 +27,7 @@
   .mdl-btn.mdl-ig{width:40px;height:40px;padding:8px;color:inherit}
   .mdl-btn.mdl-ig:hover{background:transparent;opacity:.6}
   .mdl-btn.mdl-ig svg{width:24px;height:24px}
+  .mdl-btn.mdl-ig.mdl-rail{position:relative;align-self:center;margin-left:auto;margin-right:auto}
   /* X: 36px pill / 18.75px icon (40/20 on the post page), theme vars from x.com */
   .mdl-wrap{display:flex;flex:0 0 auto;align-items:center}
   .mdl-btn.mdl-x{width:36px;height:36px;color:var(--x-fg-secondary,#71767b)}

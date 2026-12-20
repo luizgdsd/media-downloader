@@ -139,6 +139,30 @@
     return cell.parentElement && cell.parentElement.children.length === 1 ? cell.parentElement : cell;
   }
 
+  // Rail items are a bottom-aligned flex column where each item owns the space *below* it (margin-bottom).
+  // Give the arrow the same spacing as the item it follows and centre it on the column.
+  function alignRail(btn, ref, cell) {
+    const run = () => {
+      if (!btn.isConnected || !ref.isConnected) return;
+      const icon = btn.querySelector('svg') || btn;
+      btn.style.left = '0px';
+      const pad = Math.max(0, icon.getBoundingClientRect().top - btn.getBoundingClientRect().top); // our 8px padding
+      const gap = parseFloat(getComputedStyle(cell).marginBottom) || 20;
+      btn.style.marginTop = `${-pad}px`;
+      btn.style.marginBottom = `${Math.max(0, gap - pad)}px`;
+      const r = ref.getBoundingClientRect(), b = icon.getBoundingClientRect();
+      if (r.width && b.width) btn.style.left = `${Math.round((r.left + r.width / 2) - (b.left + b.width / 2))}px`;
+    };
+    btn._mdlAlign = run;
+    requestAnimationFrame(run);
+    setTimeout(run, 700); // after IG's late layout (counters, fonts)
+  }
+  let alignT = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(alignT);
+    alignT = setTimeout(() => { for (const b of document.querySelectorAll('.mdl-btn.mdl-rail')) b._mdlAlign?.(); }, 150);
+  }, { passive: true });
+
   function placeOnActionBars() {
     const shares = new Set();
     for (const p of document.querySelectorAll(SHARE_SEL)) { const svg = p.closest('svg'); if (svg) shares.add(svg); }
@@ -161,11 +185,17 @@
       const btn = makeButton({ cls: 'mdl-ig', onClick: (b) => handle(b, { getCode: () => codeForRoot(root), root }) });
       const vertical = bar.offsetHeight > bar.offsetWidth * 1.5;
       if (vertical) {
-        // reels rail: after Save, same spacing as the other rail items
+        // reels rail: after Save (or Share when logged out), as a rail item of its own so it gets the
+        // rail's spacing, then nudged so the arrow is centred on the column and spaced like its neighbours
         const save = bar.querySelector('polygon[points^="20 21 12 13.44"]')?.closest('svg');
-        const anchor = save ? cellOf(save) : cellOf(svg);
-        btn.style.margin = '0 auto';
+        const ref = save || svg;
+        let unit = ref;
+        while (unit.parentElement && unit.parentElement !== bar) unit = unit.parentElement;
+        // the rail child must hold only that icon (not e.g. Save + "more" together)
+        const anchor = unit.parentElement === bar && unit.querySelectorAll('svg').length === 1 ? unit : cellOf(ref);
+        btn.classList.add('mdl-rail');
         anchor.after(btn);
+        alignRail(btn, ref, anchor);
       } else {
         // feed / post / modal: right next to Save (left of the bookmark), so it never sits between
         // an icon and its counter (IG shows counts after like / comment / share).
