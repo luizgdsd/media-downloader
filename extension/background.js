@@ -225,6 +225,17 @@ function scheduleAlarms() {
 }
 api.runtime.onStartup?.addListener(scheduleAlarms);
 
+// After a self-update + reload: if we're still on the old version, the browser loaded the extension
+// from a folder the helper couldn't update — say so instead of failing silently.
+api.storage.local.get('mdExpectVersion').then(async ({ mdExpectVersion: want }) => {
+  if (!want) return;
+  await api.storage.local.remove('mdExpectVersion');
+  const now = api.runtime.getManifest().version;
+  if (isNewer(want, now)) {
+    notify('media downloader não atualizou', `Continua na ${now}. Baixe a versão ${want} no GitHub e rode o INSTALAR.bat de novo.`);
+  }
+}).catch(() => {});
+
 function isNewer(a, b) {
   const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -275,7 +286,7 @@ async function applyUpdate(info) {
   try {
     const r = await helperOnce({ type: 'update', url: info.url, version: info.latest });
     if (!r?.ok) throw new Error(r?.message || 'O helper não conseguiu atualizar.');
-    await api.storage.local.set({ mdUpdate: { ...info, available: false, current: info.latest } });
+    await api.storage.local.set({ mdUpdate: { ...info, available: false, current: info.latest }, mdExpectVersion: info.latest });
     // reload from disk with the new files (keeps settings and history)
     setTimeout(() => api.runtime.reload(), 400);
     return { ok: true, version: info.latest };

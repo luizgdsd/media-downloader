@@ -168,14 +168,48 @@ function Job-Ping {
 }
 
 # Extension self-update from a GitHub release zip (unpacked extensions don't auto-update by themselves).
+# The browser may have loaded the extension from any folder (e.g. the extracted zip in Downloads), so we
+# update every folder a Chromium profile points at for our extension id, plus the copy next to the helper.
+$ExtId = 'dhggbabljmomaapdbikhcopgmgnoggoj'
+
+function Find-LoadedExtensionDirs {
+  $dirs = New-Object System.Collections.Generic.List[string]
+  $la = $env:LOCALAPPDATA; $ra = $env:APPDATA
+  $roots = @(
+    "$la\Google\Chrome\User Data", "$la\Google\Chrome Beta\User Data", "$la\Google\Chrome SxS\User Data",
+    "$la\Chromium\User Data", "$la\Microsoft\Edge\User Data", "$la\Microsoft\Edge Beta\User Data",
+    "$la\Microsoft\Edge Dev\User Data", "$la\BraveSoftware\Brave-Browser\User Data", "$la\Vivaldi\User Data",
+    "$la\Yandex\YandexBrowser\User Data", "$ra\Opera Software\Opera Stable", "$ra\Opera Software\Opera GX Stable"
+  )
+  foreach ($r in $roots) {
+    if (-not (Test-Path -LiteralPath $r)) { continue }
+    $files = Get-ChildItem -LiteralPath $r -Recurse -Depth 1 -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -eq 'Secure Preferences' -or $_.Name -eq 'Preferences' }
+    foreach ($f in $files) {
+      try {
+        $t = [IO.File]::ReadAllText($f.FullName)
+        $i = $t.IndexOf('"' + $ExtId + '":{')
+        if ($i -lt 0) { continue }
+        $seg = $t.Substring($i, [Math]::Min(40000, $t.Length - $i))
+        $m = [regex]::Match($seg, '"path":"((?:[^"\\]|\\.)*)"')
+        if (-not $m.Success) { continue }
+        $path = ('"' + $m.Groups[1].Value + '"') | ConvertFrom-Json
+        if ($path -and [IO.Path]::IsPathRooted($path)) { $dirs.Add($path) }
+      } catch {}
+    }
+  }
+  return $dirs
+}
+
+function Update-ExtensionDir($extDir, $srcDir) {
+  Get-ChildItem -Force -LiteralPath $extDir | Remove-Item -Recurse -Force
+  Copy-Item -Recurse -Force (Join-Path $srcDir '*') $extDir
+}
+
 function Job-Update($msg) {
   $url = [string]$msg.url
   if ($url -notmatch '^https://github\.com/[\w.-]+/[\w.-]+/releases/download/') { throw 'URL de atualizacao invalida.' }
   $appRoot = Split-Path -Parent $Root
-  if (Test-Path (Join-Path $appRoot '.git')) { throw 'Pasta de desenvolvimento (git): use git pull para atualizar.' }
-  $extDir = Join-Path $appRoot 'extension'
-  $curManifest = Join-Path $extDir 'manifest.json'
-  if (-not (Test-Path $curManifest)) { throw 'Pasta da extensao nao encontrada ao lado do helper.' }
   $tmp = Join-Path $env:TEMP ('md-update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null
   try {
@@ -188,26 +222,46 @@ function Job-Update($msg) {
       Where-Object { $_.Directory.Name -eq 'extension' } | Select-Object -First 1
     if (-not $newManifest) { throw 'Pacote sem a pasta extension.' }
     $new = Get-Content -Raw $newManifest.FullName | ConvertFrom-Json
-    $cur = Get-Content -Raw $curManifest | ConvertFrom-Json
-    if ($new.key -ne $cur.key) { throw 'Pacote de outra extensao (chave diferente).' }
     if ($msg.version -and $new.version -ne [string]$msg.version) { throw 'Versao do pacote nao confere.' }
     $pkgRoot = Split-Path -Parent $newManifest.Directory.FullName
-    # swap extension files
-    Get-ChildItem -Force $extDir | Remove-Item -Recurse -Force
-    Copy-Item -Recurse -Force (Join-Path $newManifest.Directory.FullName '*') $extDir
-    # helper scripts (not bin\ / jobs\)
+
+    # candidate folders: wherever a browser loaded us from + the copy next to the helper
+    $cands = @(Find-LoadedExtensionDirs) + @(Join-Path $appRoot 'extension')
+    $seen = @{}; $updated = @(); $skippedDev = @()
+    foreach ($d in $cands) {
+      if (-not $d) { continue }
+      try { $full = [IO.Path]::GetFullPath($d).TrimEnd('\') } catch { continue }
+      if ($seen.ContainsKey($full.ToLower())) { continue }
+      $seen[$full.ToLower()] = $true
+      $mf = Join-Path $full 'manifest.json'
+      if (-not (Test-Path -LiteralPath $mf)) { continue }
+      try { $cur = Get-Content -Raw -LiteralPath $mf | ConvertFrom-Json } catch { continue }
+      if ($cur.key -ne $new.key) { continue }                       # some other extension
+      $parent = Split-Path -Parent $full
+      if (Test-Path -LiteralPath (Join-Path $parent '.git')) { $skippedDev += $full; continue }   # dev checkout
+      Update-ExtensionDir $full $newManifest.Directory.FullName
+      $updated += $full
+    }
+    if (-not $updated.Count) {
+      if ($skippedDev.Count) { throw 'Pasta de desenvolvimento (git): use git pull para atualizar.' }
+      throw 'Nao encontrei a pasta da extensao para atualizar. Rode o INSTALAR.bat da versao nova.'
+    }
+
+    # helper scripts (not bin\ / jobs\) + loose files of the helper's own install
     $newHelper = Join-Path $pkgRoot 'helper'
     if (Test-Path $newHelper) {
       Get-ChildItem -Force $newHelper | Where-Object { $_.Name -notin @('bin', 'jobs') -and -not $_.PSIsContainer } |
         ForEach-Object { Copy-Item -Force $_.FullName $Root }
     }
-    foreach ($f in 'README.md', 'LICENSE', 'INSTALAR.bat', 'build-firefox.ps1') {
-      $p = Join-Path $pkgRoot $f
-      if (Test-Path $p) { Copy-Item -Force $p $appRoot }
+    if (-not (Test-Path (Join-Path $appRoot '.git'))) {
+      foreach ($f in 'README.md', 'LICENSE', 'INSTALAR.bat', 'build-firefox.ps1') {
+        $p = Join-Path $pkgRoot $f
+        if (Test-Path $p) { Copy-Item -Force $p $appRoot }
+      }
+      $ff = Join-Path $pkgRoot 'firefox'
+      if (Test-Path $ff) { Copy-Item -Recurse -Force $ff $appRoot }
     }
-    $ff = Join-Path $pkgRoot 'firefox'
-    if (Test-Path $ff) { Copy-Item -Recurse -Force $ff $appRoot }
-    Send-Message @{ ok = $true; version = $new.version }
+    Send-Message @{ ok = $true; version = $new.version; dirs = $updated }
   } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
