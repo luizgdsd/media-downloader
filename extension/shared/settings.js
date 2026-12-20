@@ -24,6 +24,7 @@ export const DEFAULTS = {
   filenamePattern: '{site}_{author}_{id}',
   notify: true,
   autoUpdate: true,
+  igPlayer: true,           // video controls + volume guard on Instagram
   buttons: { instagram: true, twitter: true, reddit: true, youtube: true, tiktok: true }
 };
 

@@ -210,6 +210,7 @@ async function init() {
   });
 
   $('#autoUpdate').addEventListener('change', (e) => save({ autoUpdate: e.target.checked }));
+  $('#igPlayer').addEventListener('change', (e) => save({ igPlayer: e.target.checked }));
   $('#upd-check').addEventListener('click', async () => {
     $('#upd-check').disabled = true; $('#upd-check').textContent = 'Verificando…';
     const r = await api.runtime.sendMessage({ type: 'md:checkUpdate' }).catch((e) => ({ ok: false, error: String(e) }));
@@ -233,6 +234,7 @@ async function renderUpdates() {
   const current = api.runtime.getManifest().version;
   const { mdUpdate } = await api.storage.local.get('mdUpdate');
   $('#autoUpdate').checked = settings.autoUpdate !== false;
+  $('#igPlayer').checked = settings.igPlayer !== false;
   $('#upd-dot').className = 'dot ' + (mdUpdate?.available ? 'warn' : 'ok');
   $('#upd-chip').textContent = `versão ${current}`;
   $('#upd-apply').hidden = !mdUpdate?.available;

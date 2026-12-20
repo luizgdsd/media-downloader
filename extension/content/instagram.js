@@ -1,6 +1,15 @@
 // media downloader — Instagram (feed, post page, modal, reels, stories)
 (() => {
   const { makeButton, download, observe, pageFetch, settings } = window.MD;
+
+  // video controls (content/instagram-player.js, page world) follow the setting
+  const syncPlayer = (s) => {
+    const off = s.igPlayer === false;
+    document.documentElement.dataset.mdlPlayer = off ? '0' : '1';
+    try { if (off) localStorage.setItem('mdl-player-off', '1'); else localStorage.removeItem('mdl-player-off'); } catch {}
+  };
+  settings().then(syncPlayer);
+  window.MD.api.storage.onChanged.addListener((c, area) => { if (area === 'sync' && c.igPlayer) syncPlayer({ igPlayer: c.igPlayer.newValue }); });
   const APP_ID = '936619743392459';
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
