@@ -31,6 +31,8 @@ jobs:
           cp INSTALAR.bat README.md LICENSE build-firefox.ps1 out/media-downloader/
           rm -rf out/media-downloader/helper/bin out/media-downloader/helper/jobs
           (cd out && zip -qr "../media-downloader-${TAG}.zip" media-downloader)
+          # stable name for the "download latest" link (releases/latest/download/media-downloader.zip)
+          cp "media-downloader-${TAG}.zip" media-downloader.zip
           # Firefox package: same files with the Gecko manifest, no offscreen document
           cp -r extension/. out/firefox/
           cp firefox/manifest.firefox.json out/firefox/manifest.json
@@ -42,7 +44,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: media downloader ${{ github.ref_name }}
+          body_path: .github/release-notes.md
           generate_release_notes: true
           files: |
+            media-downloader.zip
             media-downloader-${{ github.ref_name }}.zip
             media-downloader-firefox-${{ github.ref_name }}.zip

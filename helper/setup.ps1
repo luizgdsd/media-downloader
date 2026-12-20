@@ -11,6 +11,25 @@ $AppRoot = if ($InPlace) { $SrcRoot } else { Join-Path $env:LOCALAPPDATA 'media-
 
 function Say($t, $c = 'Gray') { Write-Host "  $t" -ForegroundColor $c }
 
+# Qualquer erro inesperado: explica o passo manual em vez de fechar com texto vermelho.
+trap {
+  Write-Host ''
+  Write-Host "  Algo deu errado: $($_.Exception.Message)" -ForegroundColor Yellow
+  $ext = Join-Path $AppRoot 'extension'
+  if (Test-Path $ext) {
+    Write-Host ''
+    Write-Host '  Para terminar manualmente:' -ForegroundColor White
+    Write-Host '   1. Abra a pagina de extensoes do navegador (chrome://extensions, edge://extensions, vivaldi://extensions...)'
+    Write-Host '   2. Ative o "Modo do desenvolvedor"'
+    Write-Host '   3. Clique em "Carregar sem compactacao" e escolha esta pasta:'
+    Write-Host "      $ext" -ForegroundColor Cyan
+    try { Start-Process explorer.exe "`"$ext`"" } catch {}
+  }
+  Write-Host ''
+  Read-Host '  Enter para fechar' | Out-Null
+  exit 1
+}
+
 Clear-Host
 Write-Host ''
 Write-Host '  media downloader' -ForegroundColor White
@@ -50,6 +69,14 @@ Remove-Item -Force $Marker -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------- 3) janela guiada
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+# Copiar para a area de transferencia nunca pode derrubar o instalador (ela pode estar ocupada por outro app).
+function Set-Clip([string]$text) {
+  for ($i = 0; $i -lt 5; $i++) {
+    try { [System.Windows.Forms.Clipboard]::SetText($text); return $true } catch { Start-Sleep -Milliseconds 150 }
+  }
+  try { $text | clip.exe; return $true } catch { return $false }
+}
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $browsers = @(
@@ -143,12 +170,12 @@ New-Label 'Firefox: veja o README (versao em dist\firefox).' 28 464 210 40 (New-
 
 $open.Add_Click({
   $b = $browsers | Where-Object { $_.Name -eq $combo.SelectedItem } | Select-Object -First 1
-  [System.Windows.Forms.Clipboard]::SetText($ExtDir)
+  [void](Set-Clip $ExtDir)
   if ($b) { Start-Process -FilePath $b.Exe -ArgumentList $b.Url }
   else { [System.Windows.Forms.MessageBox]::Show('Abra chrome://extensions no seu navegador.') | Out-Null }
 })
 $copy.Add_Click({
-  [System.Windows.Forms.Clipboard]::SetText($ExtDir)
+  [void](Set-Clip $ExtDir)
   $copy.Text = 'Copiado!'
 })
 $done.Add_Click({ $form.Close() })
@@ -168,5 +195,5 @@ $timer.Add_Tick({
   }
 })
 $timer.Start()
-[System.Windows.Forms.Clipboard]::SetText($ExtDir)
+[void](Set-Clip $ExtDir)
 [void]$form.ShowDialog()
