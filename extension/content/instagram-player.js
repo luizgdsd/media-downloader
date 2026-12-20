@@ -204,7 +204,7 @@
   #mdl-player{position:fixed;z-index:2147483646;display:flex;align-items:center;gap:2px;height:36px;padding:0 6px;
     border-radius:999px;background:rgba(12,12,12,.58);backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);
     color:#fff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.28);
-    opacity:0;transform:translateY(-4px);transition:opacity .16s ease,transform .16s ease;pointer-events:none;user-select:none;-webkit-user-select:none}
+    opacity:0;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease;pointer-events:none;user-select:none;-webkit-user-select:none}
   #mdl-player.mdl-show{opacity:1;transform:none;pointer-events:auto}
   #mdl-player button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
     min-width:28px;height:28px;border-radius:999px;cursor:pointer;color:#fff;transition:background-color .12s}
@@ -231,6 +231,12 @@
   #mdl-rates button{all:unset;cursor:pointer;color:#fff;padding:8px 12px;border-radius:8px;text-align:left;font-variant-numeric:tabular-nums}
   #mdl-rates button:hover{background:rgba(255,255,255,.14)}
   #mdl-rates button[aria-checked="true"]{color:#7dd3fc}
+  /* fullscreen: whole frame in its original rectangle (Instagram crops with object-fit:cover) */
+  video:fullscreen{object-fit:contain!important;object-position:center!important;transform:none!important;
+    width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#000!important}
+  #mdl-scrim{position:fixed;z-index:2147483645;pointer-events:none;opacity:0;transition:opacity .16s ease;
+    background:linear-gradient(to top,rgba(0,0,0,.82),rgba(0,0,0,.6) 45%,rgba(0,0,0,.25) 75%,transparent)}
+  #mdl-scrim.mdl-show{opacity:1}
   #mdl-seek{position:fixed;z-index:2147483646;height:12px;cursor:pointer;opacity:0;transition:opacity .16s ease;pointer-events:none;
     touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
   #mdl-seek.mdl-show{opacity:1;pointer-events:auto}
@@ -280,7 +286,9 @@
     seek.setAttribute('role', 'slider');
     seek.setAttribute('aria-label', 'Posição do vídeo');
     seek.innerHTML = '<div class="mdl-track"><div class="mdl-played"></div></div><div class="mdl-thumb"></div><div class="mdl-tip"></div>';
-    document.documentElement.append(bar, menu, seek);
+    const scrim = document.createElement('div');
+    scrim.id = 'mdl-scrim';
+    document.documentElement.append(scrim, bar, menu, seek);
 
     const $ = (s) => bar.querySelector(s);
     const pp = $('.mdl-pp'), timeEl = $('.mdl-time'), rateBtn = $('.mdl-rate'), muteBtn = $('.mdl-mute'), range = $('input'), fsBtn = $('.mdl-fs');
@@ -342,21 +350,26 @@
       if (!video?.isConnected) return hide(true);
       const r = video.getBoundingClientRect();
       if (r.bottom < 40 || r.top > innerHeight - 40 || r.width < 160) return hide(true);
-      const top = Math.max(r.top, 0) + 10;
-      bar.style.top = `${Math.round(top)}px`;
+      // everything at the bottom: [seek bar] over [controls], with a margin under the controls
+      const bottom = Math.min(r.bottom, innerHeight);
+      const barTop = bottom - 12 - 36;
+      bar.style.top = `${Math.round(barTop)}px`;
       bar.style.left = `${Math.round(r.left + 10)}px`;
       bar.style.maxWidth = `${Math.round(r.width - 20)}px`;
-      // seek bar along the bottom edge of the video (below Instagram's caption / audio button)
-      const bottom = Math.min(r.bottom, innerHeight);
-      seek.style.top = `${Math.round(bottom - 12)}px`;
-      seek.style.left = `${Math.round(r.left + 10)}px`;
-      seek.style.width = `${Math.round(r.width - 20)}px`;
+      seek.style.top = `${Math.round(barTop - 4 - 12)}px`;
+      seek.style.left = `${Math.round(r.left + 12)}px`;
+      seek.style.width = `${Math.round(r.width - 24)}px`;
+      const scrimH = Math.min(r.height, 130);
+      scrim.style.top = `${Math.round(bottom - scrimH)}px`;
+      scrim.style.left = `${Math.round(r.left)}px`;
+      scrim.style.width = `${Math.round(r.width)}px`;
+      scrim.style.height = `${Math.round(scrimH)}px`;
       if (menu.classList.contains('mdl-open')) placeMenu();
     }
     function placeMenu() {
       const b = rateBtn.getBoundingClientRect();
       menu.style.left = `${Math.round(b.left)}px`;
-      menu.style.top = `${Math.round(b.bottom + 6)}px`;
+      menu.style.top = `${Math.round(b.top - menu.offsetHeight - 6)}px`; // opens upward
     }
     function show() {
       clearTimeout(hideT);
@@ -365,6 +378,7 @@
       if (!video?.isConnected) return;
       bar.classList.add('mdl-show');
       seek.classList.add('mdl-show');
+      scrim.classList.add('mdl-show');
       startProg();
     }
     function hide(now) {
@@ -373,6 +387,7 @@
       if (now && seeking) return;
       bar.classList.remove('mdl-show');
       seek.classList.remove('mdl-show');
+      scrim.classList.remove('mdl-show');
       menu.classList.remove('mdl-open');
     }
     function scheduleHide(ms) { clearTimeout(hideT); hideT = setTimeout(() => hide(false), ms); }
