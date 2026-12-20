@@ -1,0 +1,678 @@
+// media downloader — background (Chromium service worker / Firefox event page)
+import { api, getSettings, setSettings, NATIVE_HOST, UPDATE_REPO, IS_FIREFOX } from './shared/settings.js';
+import * as media from './shared/media-worker.js';
+
+const HAS_DOM = typeof document !== 'undefined'; // true on Firefox event page
+
+/* ------------------------------------------------------------------ */
+/* Install / onboarding                                                */
+/* ------------------------------------------------------------------ */
+api.runtime.onInstalled.addListener(async (details) => {
+  if (details.reason === 'install') {
+    api.tabs.create({ url: api.runtime.getURL('options/options.html#welcome') });
+  }
+  scheduleAlarms();
+  if (details.reason === 'update') {
+    const v = api.runtime.getManifest().version;
+    if (details.previousVersion && details.previousVersion !== v) notify('media downloader atualizado', `Agora na versão ${v}.`);
+  }
+  try {
+    await api.contextMenus.removeAll();
+    api.contextMenus.create({
+      id: 'md-download',
+      title: 'Baixar com media downloader',
+      contexts: ['image', 'video', 'audio']
+    });
+  } catch (e) { console.warn(e); }
+});
+
+/* ------------------------------------------------------------------ */
+/* Helper (native messaging: yt-dlp + ffmpeg)                          */
+/* ------------------------------------------------------------------ */
+let helperCache = { at: 0, value: null };
+
+async function helperStatus(force = false) {
+  // Positive answers are cached for 15 min in storage.session (survives service-worker restarts, so
+  // opening the popup doesn't launch PowerShell every time). Negative answers are never cached, so a
+  // fresh install is detected immediately. "Verificar" / the setup wizard pass force=true.
+  const TTL = 15 * 60 * 1000;
+  if (!force && helperCache.value?.ok && Date.now() - helperCache.at < TTL) return helperCache.value;
+  if (!force) {
+    try {
+      const { mdHelper } = await (api.storage.session || api.storage.local).get('mdHelper');
+      if (mdHelper?.value?.ok && Date.now() - mdHelper.at < TTL) { helperCache = mdHelper; return mdHelper.value; }
+    } catch {}
+  }
+  if (helperInflight) return helperInflight; // don't stack 2-second pings
+  helperInflight = pingHelper().finally(() => { helperInflight = null; });
+  return helperInflight;
+}
+
+let helperInflight = null;
+async function pingHelper() {
+  let value;
+  try {
+    const r = await api.runtime.sendNativeMessage(NATIVE_HOST, { type: 'ping' });
+    value = { ok: !!r?.ok, ytdlp: r?.ytdlp || null, ffmpeg: !!r?.ffmpeg, js: r?.js || null, version: r?.version };
+  } catch (e) {
+    value = { ok: false, error: String(e?.message || e) };
+  }
+  helperCache = { at: Date.now(), value };
+  try { await (api.storage.session || api.storage.local).set({ mdHelper: value.ok ? helperCache : null }); } catch {}
+  return value;
+}
+
+function helperOnce(msg) {
+  return api.runtime.sendNativeMessage(NATIVE_HOST, msg);
+}
+
+function helperJob(msg, onProgress) {
+  return new Promise((resolve, reject) => {
+    let port;
+    try { port = api.runtime.connectNative(NATIVE_HOST); }
+    catch (e) { reject(e); return; }
+    let finished = false;
+    port.onMessage.addListener((m) => {
+      if (m.type === 'progress') onProgress?.(m);
+      else if (m.type === 'done') { finished = true; resolve(m); port.disconnect(); }
+      else if (m.type === 'error') { finished = true; reject(new Error(m.message || 'erro no helper')); port.disconnect(); }
+    });
+    port.onDisconnect.addListener(() => {
+      if (!finished) reject(new Error(api.runtime.lastError?.message || 'O helper fechou a conexão.'));
+    });
+    port.postMessage(msg);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Media worker (PNG / GIF conversion). Firefox: runs here. Chromium:   */
+/* runs in an offscreen document (service workers have no DOM).        */
+/* ------------------------------------------------------------------ */
+let creatingOffscreen = null;
+async function ensureOffscreen() {
+  const url = api.runtime.getURL('offscreen/offscreen.html');
+  if (api.runtime.getContexts) {
+    const ctx = await api.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [url] });
+    if (ctx.length) return;
+  }
+  if (!creatingOffscreen) {
+    creatingOffscreen = api.offscreen.createDocument({
+      url,
+      reasons: ['BLOBS'],
+      justification: 'Converter imagens para PNG e vídeos curtos para GIF antes de salvar.'
+    }).catch((e) => { if (!String(e).includes('single offscreen')) throw e; })
+      .finally(() => { creatingOffscreen = null; });
+  }
+  await creatingOffscreen;
+}
+
+async function worker(op, data) {
+  if (HAS_DOM) return media[op](data);
+  await ensureOffscreen();
+  const r = await api.runtime.sendMessage({ target: 'md-offscreen', op, data });
+  if (r?.error) throw new Error(r.error);
+  return r;
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+const SITE_LABEL = { instagram: 'instagram', twitter: 'x', reddit: 'reddit', youtube: 'youtube', web: 'web' };
+
+function sanitize(s, max = 120) {
+  return String(s ?? '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, max) || 'media';
+}
+
+function buildName(settings, meta, index, total) {
+  const date = new Date().toISOString().slice(0, 10);
+  let name = settings.filenamePattern || '{site}_{author}_{id}';
+  const map = {
+    site: SITE_LABEL[meta.site] || meta.site || 'web',
+    author: meta.author || 'unknown',
+    id: meta.id || Date.now().toString(36),
+    title: meta.title || '',
+    date,
+    index: String(index + 1)
+  };
+  name = name.replace(/\{(\w+)\}/g, (_, k) => map[k] ?? '');
+  name = name.replace(/_+/g, '_').replace(/^_|_$/g, '');
+  if (total > 1 && !/\{index\}/.test(settings.filenamePattern)) name += `_${index + 1}`;
+  return sanitize(name);
+}
+
+function relDir(settings, site) {
+  const parts = [];
+  if (settings.subfolder) parts.push(sanitize(settings.subfolder, 60));
+  if (settings.bySite) parts.push(SITE_LABEL[site] || site || 'web');
+  return parts.join('/');
+}
+
+function qualityCap(settings) {
+  return settings.videoQuality === 'max' ? Infinity : parseInt(settings.videoQuality, 10);
+}
+
+function pickVariant(variants, cap) {
+  if (!variants?.length) return null;
+  const score = (v) => (v.height || 0) * 1e7 + (v.width || 0) * 1e3 + (v.bitrate || 0) / 1e3;
+  const sorted = [...variants].sort((a, b) => score(b) - score(a));
+  if (cap === Infinity) return sorted[0];
+  const within = sorted.filter((v) => !v.height || Math.min(v.height, v.width || v.height) <= cap);
+  return within[0] || sorted[sorted.length - 1];
+}
+
+function extFromUrl(url, fallback) {
+  try {
+    const u = new URL(url);
+    const fmt = u.searchParams.get('format');
+    if (fmt) return fmt.toLowerCase();
+    const m = u.pathname.match(/\.([a-z0-9]{2,5})$/i);
+    if (m) return m[1].toLowerCase();
+  } catch {}
+  return fallback;
+}
+
+// History writes are serialized so parallel downloads never overwrite each other's entries.
+let historyQueue = Promise.resolve();
+function withHistory(fn) {
+  historyQueue = historyQueue.then(async () => {
+    const { history = [] } = await api.storage.local.get('history');
+    if (fn(history) !== false) await api.storage.local.set({ history: history.slice(0, 60) });
+  }).catch((e) => console.warn(e));
+  return historyQueue;
+}
+
+function addHistory(entry) {
+  return withHistory((h) => { h.unshift({ time: Date.now(), ...entry }); });
+}
+
+function updateHistory(match, patch) {
+  return withHistory((history) => {
+    const h = history.find(match);
+    if (!h) return false;
+    Object.assign(h, patch);
+  });
+}
+
+function notify(title, message) {
+  getSettings().then((s) => {
+    if (!s.notify) return;
+    api.notifications.create({
+      type: 'basic',
+      iconUrl: api.runtime.getURL('icons/icon128.png'),
+      title, message
+    });
+  });
+}
+
+function sendProgress(tabId, jobId, pct, text) {
+  if (tabId == null) return;
+  api.tabs.sendMessage(tabId, { type: 'md:progress', jobId, pct, text }).catch(() => {});
+}
+
+/* ------------------------------------------------------------------ */
+/* Auto-update (GitHub Releases) + yt-dlp updates                      */
+/* ------------------------------------------------------------------ */
+function scheduleAlarms() {
+  try {
+    api.alarms.create('md-update', { delayInMinutes: 2, periodInMinutes: 360 });      // every 6 h
+    api.alarms.create('md-ytdlp', { delayInMinutes: 10, periodInMinutes: 60 * 24 * 7 }); // weekly
+  } catch (e) { console.warn(e); }
+}
+api.runtime.onStartup?.addListener(scheduleAlarms);
+
+function isNewer(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+async function checkForUpdate({ manual = false } = {}) {
+  const current = api.runtime.getManifest().version;
+  const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+    headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store'
+  });
+  if (r.status === 404) {
+    const info = { current, latest: current, available: false, checkedAt: Date.now() };
+    await api.storage.local.set({ mdUpdate: info });
+    return info;
+  }
+  if (!r.ok) throw new Error(`GitHub respondeu ${r.status}`);
+  const j = await r.json();
+  const latest = String(j.tag_name || '').replace(/^v/i, '');
+  const asset = (j.assets || []).find((a) => /^media-downloader-v?[\d.]+\.zip$/i.test(a.name));
+  const info = {
+    current, latest, available: isNewer(latest, current) && !!asset,
+    url: asset?.browser_download_url || null, page: j.html_url, notes: (j.body || '').slice(0, 600),
+    checkedAt: Date.now()
+  };
+  await api.storage.local.set({ mdUpdate: info });
+  if (info.available && !manual) {
+    const s = await getSettings();
+    if (s.autoUpdate && !IS_FIREFOX) applyUpdate(info).catch((e) => console.warn('auto-update', e));
+    else notify('Nova versão do media downloader', `Versão ${latest} disponível. Abra a extensão para atualizar.`);
+  }
+  return info;
+}
+
+let updating = false;
+async function applyUpdate(info) {
+  if (updating) return { ok: false, busy: true };
+  if (!info?.url) throw new Error('Nenhuma atualização disponível.');
+  // don't reload in the middle of a download
+  if (Object.keys(await getActiveJobs()).length || blobForDownload.size) {
+    setTimeout(() => applyUpdate(info).catch(() => {}), 5 * 60 * 1000);
+    return { ok: false, postponed: true };
+  }
+  updating = true;
+  try {
+    const r = await helperOnce({ type: 'update', url: info.url, version: info.latest });
+    if (!r?.ok) throw new Error(r?.message || 'O helper não conseguiu atualizar.');
+    await api.storage.local.set({ mdUpdate: { ...info, available: false, current: info.latest } });
+    // reload from disk with the new files (keeps settings and history)
+    setTimeout(() => api.runtime.reload(), 400);
+    return { ok: true, version: info.latest };
+  } catch (e) {
+    const hs = await helperStatus().catch(() => ({ ok: false }));
+    if (!hs.ok) throw new Error('Para atualizar sozinho, a extensão precisa do helper instalado.');
+    throw e;
+  } finally {
+    updating = false;
+  }
+}
+
+api.alarms?.onAlarm.addListener(async (a) => {
+  if (a.name === 'md-update') checkForUpdate().catch((e) => console.warn('update check', e));
+  if (a.name === 'md-ytdlp') {
+    const hs = await helperStatus().catch(() => ({ ok: false }));
+    if (hs.ok) helperOnce({ type: 'update-ytdlp' }).then(() => { helperCache = { at: 0, value: null }; }).catch(() => {});
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Detached helper jobs (YouTube / Reddit with audio)                  */
+/* ------------------------------------------------------------------ */
+const sessionStore = api.storage.session || api.storage.local;
+let polling = false;
+
+async function getActiveJobs() {
+  const { mdActiveJobs = {} } = await sessionStore.get('mdActiveJobs');
+  return mdActiveJobs;
+}
+async function setActiveJobs(jobs) { await sessionStore.set({ mdActiveJobs: jobs }); }
+
+async function trackHelperJob(job) {
+  const jobs = await getActiveJobs();
+  jobs[job.helperId] = job;
+  await setActiveJobs(jobs);
+  watchJob(job);
+}
+
+// One native port per download: a single helper process tails the job's status and pushes changes.
+// If the port drops (service worker restart, helper crash) we fall back to light polling.
+const watching = new Set();
+function watchJob(job) {
+  if (watching.has(job.helperId)) return;
+  watching.add(job.helperId);
+  let port, ended = false;
+  const end = async (ok, info) => {
+    if (ended) return;
+    ended = true;
+    watching.delete(job.helperId);
+    const jobs = await getActiveJobs();
+    delete jobs[job.helperId];
+    await setActiveJobs(jobs);
+    finishJob(job, ok, info);
+    try { port?.disconnect(); } catch {}
+  };
+  try { port = api.runtime.connectNative(NATIVE_HOST); }
+  catch { watching.delete(job.helperId); pollJobs(); return; }
+  port.onMessage.addListener((m) => {
+    if (m.type === 'progress') sendProgress(job.tabId, job.jobId, m.pct ?? null);
+    else if (m.type === 'done') end(true, { file: m.file });
+    else if (m.type === 'error') end(false, { error: m.message });
+  });
+  port.onDisconnect.addListener(() => {
+    if (ended) return;
+    watching.delete(job.helperId);
+    setTimeout(pollJobs, 3000); // job keeps running in its own process; check on it gently
+  });
+  port.postMessage({ type: 'watch', jobId: job.helperId });
+}
+
+function finishJob(job, ok, info) {
+  if (job.tabId != null) {
+    api.tabs.sendMessage(job.tabId, { type: 'md:jobDone', jobId: job.jobId, ok, error: info.error, file: info.file }).catch(() => {});
+  }
+  if (ok) {
+    updateHistory((h) => h.jobId === job.jobId, { status: 'concluído', name: info.file?.split(/[\\/]/).pop() || job.title, path: info.file });
+  } else {
+    updateHistory((h) => h.jobId === job.jobId, { status: 'erro', error: info.error });
+    notify('media downloader', `Falha no download: ${info.error}`);
+  }
+}
+
+async function pollJobs() {
+  if (polling) return;
+  polling = true;
+  try {
+    for (;;) {
+      const jobs = await getActiveJobs();
+      const ids = Object.keys(jobs);
+      if (!ids.length) break;
+      for (const id of ids) {
+        const job = jobs[id];
+        if (watching.has(id)) continue; // a live watcher handles it
+        let st;
+        try { st = await helperOnce({ type: 'status', jobId: id }); }
+        catch (e) { st = { state: 'running' }; }
+        if (st.state === 'running') {
+          sendProgress(job.tabId, job.jobId, st.pct ?? null);
+          // never got a heartbeat from the runner -> it didn't start
+          if (!st.pct && Date.now() - job.startedAt > 120000 && !job.seenProgress) {
+            st = { state: 'error', message: 'O download não começou (verifique sua conexão ou atualize o helper).' };
+          } else if (st.pct) job.seenProgress = true;
+        }
+        if (st.state === 'done' || st.state === 'error') {
+          delete jobs[id];
+          finishJob(job, st.state === 'done', { file: st.file, error: st.message });
+        }
+      }
+      await setActiveJobs(jobs);
+      // try to re-attach a watcher (cheap) instead of polling forever
+      for (const id of Object.keys(jobs)) if (!watching.has(id)) { watchJob(jobs[id]); }
+      if (Object.keys(jobs).every((id) => watching.has(id))) break;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  } finally {
+    polling = false;
+  }
+}
+// Resume tracking if the service worker was restarted mid-download.
+getActiveJobs().then((jobs) => { for (const j of Object.values(jobs)) watchJob(j); }).catch(() => {});
+
+/* ------------------------------------------------------------------ */
+/* Download pipeline                                                   */
+/* ------------------------------------------------------------------ */
+const blobForDownload = new Map(); // downloadId -> blobUrl (to revoke)
+
+async function browserDownload(settings, url, filename, meta) {
+  const downloadId = await api.downloads.download({
+    url,
+    filename,
+    saveAs: settings.destMode === 'ask',
+    conflictAction: 'uniquify'
+  });
+  ourDownloads.add(downloadId);
+  await addHistory({ site: meta.site, name: filename.split('/').pop(), status: 'baixando', downloadId, pageUrl: meta.pageUrl });
+  return downloadId;
+}
+
+/** Decide output format for an item. */
+function plan(settings, item) {
+  const cap = qualityCap(settings);
+  if (item.kind === 'image') {
+    const v = pickVariant(item.variants, Infinity); // images: always the original/maximum
+    const ext = item.ext || extFromUrl(v.url, 'jpg');
+    if (ext === 'gif') return { url: v.url, ext: 'gif', convert: null };
+    if (settings.imageFormat === 'png' && ext !== 'png') return { url: v.url, ext: 'png', convert: 'png' };
+    return { url: v.url, ext, convert: null };
+  }
+  if (item.kind === 'gif-file') {
+    const v = pickVariant(item.variants, Infinity);
+    return { url: v.url, ext: 'gif', convert: null };
+  }
+  if (item.kind === 'gif') {
+    const v = pickVariant(item.variants, Infinity); // GIFs: always maximum
+    if (settings.gifMode === 'gif') return { url: v.url, ext: 'gif', convert: 'gif' };
+    return { url: v.url, ext: 'mp4', convert: null };
+  }
+  // video
+  const v = pickVariant(item.variants, cap);
+  return { url: v.url, ext: item.ext || 'mp4', convert: null, height: v.height };
+}
+
+async function downloadPayload(payload, sender) {
+  const settings = await getSettings();
+  const tabId = sender?.tab?.id;
+  const meta = { site: payload.site, author: payload.author, id: payload.id, title: payload.title, pageUrl: payload.pageUrl || sender?.tab?.url };
+  const jobId = payload.jobId;
+
+  // 1) Jobs that require yt-dlp (YouTube, Reddit videos with audio, ...)
+  if (payload.ytdlp) {
+    const outDir = settings.destMode === 'custom' && settings.customPath ? settings.customPath : null;
+    // Start straight away (one helper launch instead of ping + start); fall back only if it fails.
+    let r = null;
+    try {
+      r = await helperOnce({
+        type: 'ytdlp', url: payload.ytdlp.url, quality: settings.videoQuality, codec: settings.codec,
+        outDir, subDir: relDir(settings, meta.site)
+      });
+    } catch { r = null; }
+    if (r?.ok && r.jobId) {
+      helperCache = { at: Date.now(), value: { ok: true } };
+      await addHistory({ site: meta.site, name: payload.title || payload.ytdlp.url, status: 'baixando', jobId, pageUrl: meta.pageUrl });
+      await trackHelperJob({ helperId: r.jobId, jobId, tabId, title: payload.title, startedAt: Date.now() });
+      return { ok: true, started: true };
+    }
+    if (r && r.message) throw new Error(r.message);
+    // helper not installed / not reachable
+    if (payload.fallbackItems?.length) {
+      // degrade gracefully (e.g. Reddit video without audio)
+      const res = await downloadItems(settings, { ...payload, items: payload.fallbackItems }, meta, tabId);
+      return { ...res, warning: 'Helper não instalado: vídeo salvo sem áudio. Instale o helper para áudio + máxima qualidade.' };
+    }
+    api.tabs.create({ url: api.runtime.getURL('options/options.html#helper-setup') });
+    throw new Error('Para baixar do YouTube falta instalar o helper — abri o passo a passo numa nova aba.');
+  }
+
+  return downloadItems(settings, payload, meta, tabId);
+}
+
+async function downloadItems(settings, payload, meta, tabId) {
+  const items = payload.items || [];
+  if (!items.length) throw new Error('Nenhuma mídia encontrada neste post.');
+  const useHelperForFiles = settings.destMode === 'custom' && settings.customPath;
+  let helperOk = false;
+  if (useHelperForFiles) helperOk = (await helperStatus()).ok;
+  if (useHelperForFiles && !helperOk) {
+    notify('media downloader', 'Pasta personalizada requer o helper. Salvando em Downloads.');
+  }
+
+  const dir = relDir(settings, meta.site);
+  const results = [];
+  const errors = [];
+  let finished = 0;
+
+  const one = async (item, i) => {
+    const p = plan(settings, item);
+    const base = buildName(settings, { ...meta, id: item.id || meta.id }, item.index ?? i, items.length);
+    const filename = `${base}.${p.ext}`;
+
+    if (useHelperForFiles && helperOk) {
+      const done = await helperJob({
+        type: 'url', url: p.url, outDir: settings.customPath,
+        subDir: settings.bySite ? (SITE_LABEL[meta.site] || meta.site) : '',
+        filename, convert: p.convert, referer: meta.pageUrl
+      });
+      await addHistory({ site: meta.site, name: filename, status: 'concluído', path: done.file, pageUrl: meta.pageUrl });
+      return done.file;
+    }
+
+    let url = p.url;
+    let finalName = filename;
+    if (p.convert) {
+      try {
+        const r = await worker(p.convert === 'png' ? 'toPng' : 'toGif', { url: p.url });
+        url = r.blobUrl;
+        if (r.ext) finalName = `${base}.${r.ext}`;
+      } catch (e) {
+        console.warn('conversion failed, saving original', e);
+        const ext = p.convert === 'gif' ? 'mp4' : extFromUrl(p.url, 'jpg');
+        finalName = `${base}.${ext}`;
+      }
+    }
+    let id;
+    try {
+      id = await browserDownload(settings, url, dir ? `${dir}/${finalName}` : finalName, meta);
+    } catch (e) {
+      if (url.startsWith('blob:')) worker('revoke', { url }).catch(() => {});
+      throw e;
+    }
+    if (url.startsWith('blob:')) blobForDownload.set(id, url);
+    return finalName;
+  };
+
+  // Concurrency-limited pool: galleries download several items at once without freezing anything.
+  // "Ask every time" would open several save dialogs at once, so it stays sequential.
+  const CONCURRENCY = settings.destMode === 'ask' ? 1 : Math.min(4, items.length);
+  let next = 0;
+  const workerLoop = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try { results[i] = await one(items[i], i); }
+      catch (e) { errors.push(String(e?.message || e)); }
+      finished++;
+      sendProgress(tabId, payload.jobId, Math.round((finished / items.length) * 100), `${finished}/${items.length}`);
+    }
+  };
+  await Promise.all(Array.from({ length: CONCURRENCY }, workerLoop));
+
+  const files = results.filter(Boolean);
+  if (!files.length) throw new Error(errors[0] || 'Falha ao baixar.');
+  return {
+    ok: true, files,
+    warning: errors.length ? `${errors.length} de ${items.length} itens falharam: ${errors[0]}` : undefined
+  };
+}
+
+const ourDownloads = new Set();
+api.downloads.onChanged.addListener(async (delta) => {
+  if (!delta.state || !ourDownloads.has(delta.id)) return;
+  const state = delta.state.current;
+  if (state === 'complete' || state === 'interrupted') {
+    await updateHistory((h) => h.downloadId === delta.id, {
+      status: state === 'complete' ? 'concluído' : 'erro'
+    });
+    const blobUrl = blobForDownload.get(delta.id);
+    if (blobUrl) {
+      blobForDownload.delete(delta.id);
+      worker('revoke', { url: blobUrl }).catch(() => {});
+    }
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Site-specific fetches that need host permissions (CORS-free)         */
+/* ------------------------------------------------------------------ */
+function twitterToken(id) {
+  return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+}
+
+async function twitterSyndication(id) {
+  const url = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${twitterToken(id)}`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`X respondeu ${r.status}`);
+  return r.json();
+}
+
+async function redditDash(dashUrl) {
+  const r = await fetch(dashUrl);
+  if (!r.ok) throw new Error(`Reddit DASH ${r.status}`);
+  const xml = await r.text();
+  const baseRoot = dashUrl.split('?')[0].replace(/[^/]*$/, '');
+  const video = [];
+  let audio = null;
+  const reps = xml.match(/<Representation[\s\S]*?<\/Representation>/g) || [];
+  for (const rep of reps) {
+    const base = (rep.match(/<BaseURL>([^<]+)<\/BaseURL>/) || [])[1];
+    if (!base) continue;
+    const url = /^https?:/.test(base) ? base : baseRoot + base;
+    const h = parseInt((rep.match(/height="(\d+)"/) || [])[1] || '0', 10);
+    const w = parseInt((rep.match(/width="(\d+)"/) || [])[1] || '0', 10);
+    const bw = parseInt((rep.match(/bandwidth="(\d+)"/) || [])[1] || '0', 10);
+    if (/audio/i.test(rep) || /AUDIO/i.test(base)) {
+      if (!audio || bw > audio.bitrate) audio = { url, bitrate: bw };
+    } else video.push({ url, width: w, height: h, bitrate: bw });
+  }
+  return { video, audio };
+}
+
+/* ------------------------------------------------------------------ */
+/* Messaging                                                           */
+/* ------------------------------------------------------------------ */
+const MESSAGE_TYPES = new Set(['md:download', 'md:twitterSyndication', 'md:redditDash', 'md:fetchJson',
+  'md:helperStatus', 'md:pickFolder', 'md:openFolder', 'md:getSettings', 'md:checkUpdate', 'md:applyUpdate']);
+
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.target === 'md-offscreen' || !MESSAGE_TYPES.has(msg.type)) return false;
+  const handle = async () => {
+    switch (msg.type) {
+      case 'md:download': return downloadPayload(msg.payload, sender);
+      case 'md:twitterSyndication': return twitterSyndication(msg.id);
+      case 'md:redditDash': return redditDash(msg.url);
+      case 'md:fetchJson': {
+        const r = await fetch(msg.url, { credentials: 'include', headers: msg.headers || {} });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      }
+      case 'md:helperStatus': return helperStatus(!!msg.force);
+      case 'md:pickFolder': {
+        const r = await helperOnce({ type: 'pick', initial: msg.initial || '' });
+        if (r?.path) await setSettings({ customPath: r.path, destMode: 'custom' });
+        return r;
+      }
+      case 'md:openFolder': {
+        const s = await getSettings();
+        if (msg.downloadId != null) { api.downloads.show(msg.downloadId); return { ok: true }; }
+        if (msg.path) return helperOnce({ type: 'open', path: msg.path });
+        if (s.destMode === 'custom' && s.customPath) return helperOnce({ type: 'open', path: s.customPath });
+        api.downloads.showDefaultFolder();
+        return { ok: true };
+      }
+      case 'md:getSettings': return getSettings();
+      case 'md:checkUpdate': return checkForUpdate({ manual: true });
+      case 'md:applyUpdate': {
+        const { mdUpdate } = await api.storage.local.get('mdUpdate');
+        return applyUpdate(mdUpdate);
+      }
+      default: return undefined;
+    }
+  };
+  handle().then(
+    (result) => sendResponse({ ok: true, result }),
+    (err) => sendResponse({ ok: false, error: String(err?.message || err) })
+  );
+  return true;
+});
+
+/* ------------------------------------------------------------------ */
+/* Context menu: any image/video on any site                            */
+/* ------------------------------------------------------------------ */
+api.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== 'md-download') return;
+  const src = info.srcUrl;
+  if (!src || src.startsWith('blob:')) {
+    notify('media downloader', 'Essa mídia é transmitida em streaming. Use o botão de seta do site.');
+    return;
+  }
+  let host = 'web';
+  try { host = new URL(info.pageUrl || src).hostname.replace(/^www\./, ''); } catch {}
+  const site = /instagram/.test(host) ? 'instagram' : /(x|twitter)\.com/.test(host) ? 'twitter'
+    : /reddit/.test(host) ? 'reddit' : /youtube/.test(host) ? 'youtube' : 'web';
+  const kind = info.mediaType === 'image' ? (extFromUrl(src, '') === 'gif' ? 'gif-file' : 'image') : 'video';
+  try {
+    await downloadPayload({
+      site, author: host, id: Date.now().toString(36), pageUrl: info.pageUrl,
+      items: [{ kind, variants: [{ url: src }] }]
+    }, { tab });
+  } catch (e) {
+    notify('media downloader', String(e.message || e));
+  }
+});

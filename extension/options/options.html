@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>media downloader · configurações</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo big"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15"/><path d="M6 13l6 6 6-6"/></svg></div>
+      <div>
+        <h1>media downloader</h1>
+        <p class="muted">Fotos, vídeos e GIFs do Instagram, X, Reddit e YouTube — sempre na maior qualidade.</p>
+      </div>
+      <span class="saved" id="saved">Salvo</span>
+    </header>
+
+    <!-- Welcome / onboarding -->
+    <section class="card welcome" id="welcome" hidden>
+      <ol class="stepper" id="stepper">
+        <li data-step="1"><span>1</span>Destino</li>
+        <li data-step="2"><span>2</span>Acesso</li>
+        <li data-step="3"><span>3</span>YouTube</li>
+        <li data-step="4"><span>4</span>Pronto</li>
+      </ol>
+
+      <div class="pane" data-pane="1">
+        <h2>Onde seus downloads devem ser salvos?</h2>
+        <p class="muted">Você pode mudar isso quando quiser nas configurações abaixo.</p>
+        <div class="choices" data-group="destMode"></div>
+        <div class="actions"><button class="btn primary" data-next>Continuar</button></div>
+      </div>
+
+      <div class="pane" data-pane="2">
+        <h2>Permitir acesso aos sites</h2>
+        <p class="muted">Seu navegador pede autorização para a extensão colocar o botão ↓ no Instagram, X, Reddit e YouTube e baixar as mídias.</p>
+        <div class="status-line" id="perm-status"><span class="dot"></span><span>Verificando…</span></div>
+        <div class="actions">
+          <button class="btn ghost" data-back>Voltar</button>
+          <button class="btn" id="grant">Permitir acesso</button>
+          <button class="btn primary" data-next>Continuar</button>
+        </div>
+      </div>
+
+      <div class="pane" data-pane="3">
+        <h2>Ativar downloads do YouTube <span class="chip">opcional</span></h2>
+        <p class="muted">Instagram, X e Reddit já funcionam. Para o YouTube (e vídeos do Reddit com áudio), instale o helper. Leva 1 minuto e não precisa de administrador.</p>
+        <ol class="guide">
+          <li>
+            <b>Abra a pasta onde você salvou a extensão</b>
+            <span class="muted">É a pasta <span class="mono">media-downloader</span>, a mesma que contém a pasta <span class="mono">extension</span>.</span>
+          </li>
+          <li>
+            <b>Dê dois cliques em <span class="mono">INSTALAR-HELPER.bat</span></b>
+            <span class="muted">Uma janela preta vai baixar o yt-dlp e configurar tudo sozinha. Se o Windows mostrar "O Windows protegeu o computador", clique em <i>Mais informações</i> → <i>Executar assim mesmo</i>.</span>
+            <details>
+              <summary>Prefere usar o terminal?</summary>
+              <div class="copyrow"><pre class="mono" id="cmd">powershell -ExecutionPolicy Bypass -File .\helper\install.ps1</pre><button class="btn small-btn" id="copy">Copiar</button></div>
+            </details>
+          </li>
+          <li>
+            <b>Quando aparecer "Pronto!", volte aqui</b>
+            <span class="muted">Esta página detecta o helper sozinha, não precisa recarregar.</span>
+          </li>
+        </ol>
+        <div class="status-line live" id="helper-live"><span class="dot"></span><span>Aguardando o helper…</span></div>
+        <div class="actions">
+          <button class="btn ghost" data-back>Voltar</button>
+          <button class="btn ghost" data-next id="skip-helper">Pular por enquanto</button>
+          <button class="btn primary" data-next id="helper-next" disabled>Continuar</button>
+        </div>
+      </div>
+
+      <div class="pane" data-pane="4">
+        <h2>Tudo pronto ✓</h2>
+        <p class="muted">Abra um post e procure a seta ao lado dos botões de curtir/compartilhar:</p>
+        <div class="howto">
+          <div><b>Instagram</b><span>ao lado do ícone de compartilhar</span></div>
+          <div><b>X</b><span>na barra de ações, antes do salvar</span></div>
+          <div><b>Reddit</b><span>na barra de votos e comentários</span></div>
+          <div><b>YouTube</b><span>junto de Curtir / Compartilhar</span></div>
+        </div>
+        <p class="muted small">Também dá para clicar com o botão direito em qualquer imagem ou vídeo → <i>Baixar com media downloader</i>.</p>
+        <div class="actions"><button class="btn primary" id="finish">Começar a usar</button></div>
+      </div>
+    </section>
+
+    <!-- Destination -->
+    <section class="card">
+      <h2>Destino</h2>
+      <div class="choices" data-group="destMode"></div>
+
+      <div class="field" data-show="downloads">
+        <label for="subfolder">Subpasta dentro de Downloads</label>
+        <input class="input" id="subfolder" placeholder="media downloader">
+        <p class="hint">A pasta base é a pasta de downloads do navegador. Para mudá-la vá em <a href="#" id="browser-dl">configurações de download do navegador</a>.</p>
+      </div>
+
+      <div class="field" data-show="custom">
+        <label>Pasta escolhida</label>
+        <div class="pathrow">
+          <div class="pathbox mono" id="custom-path">Nenhuma pasta escolhida</div>
+          <button class="btn" id="pick">Escolher pasta…</button>
+        </div>
+        <p class="hint" id="custom-hint">Requer o helper instalado (seção abaixo). Abre o seletor de pastas do Windows.</p>
+      </div>
+
+      <div class="toggle-row">
+        <div><b>Separar por site</b><div class="muted small">Cria pastas instagram / x / reddit / youtube.</div></div>
+        <label class="switch"><input type="checkbox" id="bySite"><span></span></label>
+      </div>
+    </section>
+
+    <!-- Quality -->
+    <section class="card">
+      <h2>Qualidade e formato</h2>
+      <div class="grid">
+        <div class="field">
+          <label>Qualidade padrão de vídeo</label>
+          <div class="seg" data-key="videoQuality">
+            <button data-v="max">Máxima</button><button data-v="2160">4K</button><button data-v="1440">1440p</button>
+            <button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button><button data-v="360">360p</button>
+          </div>
+          <p class="hint">Se a resolução escolhida não existir, usa a mais próxima abaixo dela.</p>
+        </div>
+        <div class="field">
+          <label>Codec do YouTube</label>
+          <div class="seg" data-key="codec">
+            <button data-v="best">Melhor qualidade</button><button data-v="h264">H.264 (compatível)</button>
+          </div>
+          <p class="hint">Sempre em .mp4. "Melhor" pode usar VP9/AV1 acima de 1080p; H.264 abre em qualquer player.</p>
+        </div>
+        <div class="field">
+          <label>Imagens</label>
+          <div class="seg" data-key="imageFormat">
+            <button data-v="png">PNG</button><button data-v="original">Formato original</button>
+          </div>
+          <p class="hint">Sempre na resolução original. PNG é sem perdas.</p>
+        </div>
+        <div class="field">
+          <label>GIFs (X e Reddit)</label>
+          <div class="seg" data-key="gifMode">
+            <button data-v="gif">.gif animado</button><button data-v="mp4">.mp4 original</button>
+          </div>
+          <p class="hint">X e Reddit entregam "GIFs" como vídeo. A extensão converte para .gif de verdade.</p>
+        </div>
+        <div class="field">
+          <label>Carrosséis e galerias</label>
+          <div class="seg" data-key="carousel">
+            <button data-v="current">Só o item visível</button><button data-v="all">Todos os itens</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Filename -->
+    <section class="card">
+      <h2>Nome do arquivo</h2>
+      <div class="field">
+        <input class="input mono wide" id="filenamePattern">
+        <div class="tokens" id="tokens">
+          <button data-t="{site}">{site}</button><button data-t="{author}">{author}</button><button data-t="{id}">{id}</button>
+          <button data-t="{title}">{title}</button><button data-t="{date}">{date}</button><button data-t="{index}">{index}</button>
+        </div>
+        <p class="hint">Exemplo: <span class="mono" id="preview"></span></p>
+      </div>
+    </section>
+
+    <!-- Buttons -->
+    <section class="card">
+      <h2>Botão de download nos sites</h2>
+      <div class="toggle-row"><div><b>Instagram</b><div class="muted small">Feed, posts, reels e stories</div></div><label class="switch"><input type="checkbox" data-site="instagram"><span></span></label></div>
+      <div class="toggle-row"><div><b>X (Twitter)</b><div class="muted small">Fotos, vídeos e GIFs</div></div><label class="switch"><input type="checkbox" data-site="twitter"><span></span></label></div>
+      <div class="toggle-row"><div><b>Reddit</b><div class="muted small">Imagens, galerias, vídeos e GIFs</div></div><label class="switch"><input type="checkbox" data-site="reddit"><span></span></label></div>
+      <div class="toggle-row"><div><b>YouTube</b><div class="muted small">Vídeos e Shorts (requer helper)</div></div><label class="switch"><input type="checkbox" data-site="youtube"><span></span></label></div>
+      <div class="toggle-row"><div><b>Notificações</b><div class="muted small">Avisos do sistema quando algo falhar</div></div><label class="switch"><input type="checkbox" id="notify"><span></span></label></div>
+    </section>
+
+    <!-- Helper -->
+    <section class="card" id="helper">
+      <div class="helper-head">
+        <h2>Helper</h2>
+        <span class="chip" id="helper-chip"><span class="dot"></span><span>verificando…</span></span>
+      </div>
+      <p class="muted">Um pequeno programa local (yt-dlp + ffmpeg) que libera: <b>YouTube</b> em MP4, <b>Reddit com áudio</b>, <b>pasta personalizada</b> em qualquer lugar do PC e GIFs convertidos pelo ffmpeg.</p>
+      <ol class="steps">
+        <li>Abra a pasta <span class="mono">media-downloader</span> (a que contém a pasta <span class="mono">extension</span>).</li>
+        <li>Dê dois cliques em <span class="mono">INSTALAR-HELPER.bat</span> e espere aparecer "Pronto!".</li>
+        <li>Clique em <b>Verificar</b>. Para atualizar o yt-dlp no futuro, rode o mesmo arquivo de novo.</li>
+      </ol>
+      <div class="pathrow">
+        <div class="muted small">ID desta extensão: <span class="mono" id="ext-id"></span></div>
+        <button class="btn" id="recheck">Verificar</button>
+      </div>
+    </section>
+
+    <!-- Updates -->
+    <section class="card" id="updates">
+      <div class="helper-head">
+        <h2>Atualizações</h2>
+        <span class="chip"><span class="dot" id="upd-dot"></span><span id="upd-chip">versão …</span></span>
+      </div>
+      <div class="toggle-row" style="border-top:0">
+        <div><b>Atualizar automaticamente</b><div class="muted small">Verifica o GitHub a cada 6 horas e instala sozinho (requer o helper). O yt-dlp também é atualizado toda semana.</div></div>
+        <label class="switch"><input type="checkbox" id="autoUpdate"><span></span></label>
+      </div>
+      <div class="pathrow">
+        <div class="muted small" id="upd-text">—</div>
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="upd-check">Verificar agora</button>
+          <button class="btn primary" id="upd-apply" hidden>Atualizar</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="muted small">Feito para uso pessoal: salve conteúdo para assistir offline. Respeite os direitos dos criadores.</footer>
+  </div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

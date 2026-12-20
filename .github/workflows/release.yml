@@ -1,0 +1,48 @@
+name: release
+
+# Push a tag like v1.2.0 (release.ps1 does it for you) and this builds the zips
+# and publishes the GitHub Release that the extension's auto-updater reads.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version matches tag
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          V=$(jq -r .version extension/manifest.json)
+          FV=$(jq -r .version firefox/manifest.firefox.json)
+          echo "tag=$TAG manifest=$V firefox=$FV"
+          test "$TAG" = "$V" && test "$TAG" = "$FV"
+
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p out/media-downloader out/firefox
+          cp -r extension helper firefox out/media-downloader/
+          cp INSTALAR.bat README.md LICENSE build-firefox.ps1 out/media-downloader/
+          rm -rf out/media-downloader/helper/bin out/media-downloader/helper/jobs
+          (cd out && zip -qr "../media-downloader-${TAG}.zip" media-downloader)
+          # Firefox package: same files with the Gecko manifest, no offscreen document
+          cp -r extension/. out/firefox/
+          cp firefox/manifest.firefox.json out/firefox/manifest.json
+          rm -rf out/firefox/offscreen
+          (cd out/firefox && zip -qr "../../media-downloader-firefox-${TAG}.zip" .)
+          ls -la *.zip
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: media downloader ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            media-downloader-${{ github.ref_name }}.zip
+            media-downloader-firefox-${{ github.ref_name }}.zip

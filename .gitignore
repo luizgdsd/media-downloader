@@ -1,0 +1,15 @@
+# binaries downloaded by the installer
+helper/bin/
+helper/jobs/
+helper/connected.json
+helper/*.chrome.json
+helper/*.firefox.json
+
+# build output
+dist/
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
