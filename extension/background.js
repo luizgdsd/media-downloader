@@ -456,6 +456,15 @@ async function downloadPayload(payload, sender) {
   const meta = { site: payload.site, author: payload.author, id: payload.id, title: payload.title, pageUrl: payload.pageUrl || sender?.tab?.url };
   const jobId = payload.jobId;
 
+  // 0) TikTok: the page already holds every no-watermark rendition (same set yt-dlp chooses from).
+  //    Downloading it directly takes ~1-2 s instead of starting the helper + yt-dlp.
+  if (payload.ytdlp && payload.direct && payload.fallbackItems?.length) {
+    try {
+      const items = await directItems(settings, payload.fallbackItems);
+      if (items) return await downloadItems(settings, { ...payload, items }, meta, tabId);
+    } catch (e) { console.warn('direct download failed, using the helper', e); }
+  }
+
   // 1) Jobs that require yt-dlp (YouTube, Reddit videos with audio, ...)
   if (payload.ytdlp) {
     const outDir = settings.destMode === 'custom' && settings.customPath ? settings.customPath : null;
@@ -485,6 +494,33 @@ async function downloadPayload(payload, sender) {
   }
 
   return downloadItems(settings, payload, meta, tabId);
+}
+
+// Pick the rendition for the user's quality/codec settings and make sure the CDN serves it
+// (links expire; a mirror may refuse): returns items with a working URL, or null.
+async function directItems(settings, items) {
+  const out = [];
+  for (const item of items) {
+    let variants = item.variants || [];
+    if (settings.codec === 'h264') {
+      const avc = variants.filter((v) => /264|avc/i.test(v.codec || ''));
+      if (avc.length) variants = avc;
+    }
+    const best = pickVariant(variants, qualityCap(settings));
+    if (!best) return null;
+    let url = null;
+    for (const u of [best.url, ...(best.alt || [])]) {
+      try {
+        const r = await fetch(u, { headers: { Range: 'bytes=0-1' }, credentials: 'include', signal: AbortSignal.timeout(6000) });
+        const type = r.headers.get('content-type') || '';
+        r.body?.cancel().catch(() => {});
+        if ((r.status === 200 || r.status === 206) && /video|octet-stream|mp4/i.test(type)) { url = u; break; }
+      } catch {}
+    }
+    if (!url) return null;
+    out.push({ ...item, variants: [{ ...best, url }] });
+  }
+  return out;
 }
 
 async function downloadItems(settings, payload, meta, tabId) {

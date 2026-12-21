@@ -117,6 +117,7 @@
     return download(btn, {
       ...base,
       ytdlp: { url: `https://www.tiktok.com/@${author}/video/${id}` },
+      direct: true, // the page's own no-watermark renditions, straight from the browser (helper only if that fails)
       fallbackItems,
       fallbackWarning: 'Helper não instalado: salvei a versão do player (pode ser de menor qualidade). Instale o helper para a máxima qualidade.'
     });

@@ -237,6 +237,7 @@
   #mdl-scrim{position:fixed;z-index:2147483645;pointer-events:none;opacity:0;transition:opacity .16s ease;
     background:linear-gradient(to top,rgba(0,0,0,.82),rgba(0,0,0,.6) 45%,rgba(0,0,0,.25) 75%,transparent)}
   #mdl-scrim.mdl-show{opacity:1}
+  #mdl-scrim.mdl-cut,#mdl-player.mdl-cut,#mdl-seek.mdl-cut,#mdl-rates.mdl-cut{transition:none!important}
   #mdl-seek{position:fixed;z-index:2147483646;height:12px;cursor:pointer;opacity:0;transition:opacity .16s ease;pointer-events:none;
     touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
   #mdl-seek.mdl-show{opacity:1;pointer-events:auto}
@@ -293,6 +294,7 @@
     const $ = (s) => bar.querySelector(s);
     const pp = $('.mdl-pp'), timeEl = $('.mdl-time'), rateBtn = $('.mdl-rate'), muteBtn = $('.mdl-mute'), range = $('input'), fsBtn = $('.mdl-fs');
     const played = seek.querySelector('.mdl-played'), thumb = seek.querySelector('.mdl-thumb'), tip = seek.querySelector('.mdl-tip');
+    let scrolling = false, scrollT = 0, placedTop = null;
     let video = null, hideT = 0, raf = 0, lastX = -1, lastY = -1, overUi = false, dragging = false, seeking = false, progRaf = 0;
     const shown = () => bar.classList.contains('mdl-show');
 
@@ -349,6 +351,7 @@
     function place() {
       if (!video?.isConnected) return hide(true);
       const r = video.getBoundingClientRect();
+      placedTop = r.top;
       if (r.bottom < 40 || r.top > innerHeight - 40 || r.width < 160) return hide(true);
       // everything at the bottom: [seek bar] over [controls], with a margin under the controls
       const bottom = Math.min(r.bottom, innerHeight);
@@ -420,6 +423,7 @@
       raf = 0;
       if (!on() || fsEl()) { hide(true); return; }
       if (overUi || seeking) { place(); return; }
+      if (scrolling) return; // reappears once the page settles (see the scroll handler)
       const v = videoAt(lastX, lastY);
       if (!v) { scheduleHide(250); return; }
       bind(v);
@@ -433,7 +437,29 @@
     }, { capture: true, passive: true });
     document.addEventListener('pointerleave', () => { if (!overUi) scheduleHide(300); });
     // the page scrolled under a still pointer (wheel / keys / next button): follow the video now under it
-    window.addEventListener('scroll', () => { if (shown() && !raf) raf = requestAnimationFrame(tick); }, { capture: true, passive: true });
+    // Hide at once (no fade) so nothing lags behind the moving video, and come back only after it
+    // settles, for the video then under the pointer. Ignores scrolls of our own UI / other scrollers
+    // that don't move the video (e.g. the comments list).
+    const vidTop = () => (video?.isConnected ? video.getBoundingClientRect().top : null);
+    function cut() {
+      for (const el of [scrim, bar, seek, menu]) el.classList.add('mdl-cut');
+      hide(true);
+      void bar.offsetWidth; // apply the instant state before re-enabling transitions
+      for (const el of [scrim, bar, seek, menu]) el.classList.remove('mdl-cut');
+    }
+    window.addEventListener('scroll', (e) => {
+      if (seeking || (e.target instanceof Node && (bar.contains(e.target) || menu.contains(e.target)))) return;
+      if (shown()) {
+        const t = vidTop();
+        if (t == null || placedTop == null || Math.abs(t - placedTop) > 0.5) { scrolling = true; cut(); }
+        else if (!raf) raf = requestAnimationFrame(tick);
+      } else scrolling = true;
+      clearTimeout(scrollT);
+      scrollT = setTimeout(() => {
+        scrolling = false;
+        if (lastX >= 0 && !raf) raf = requestAnimationFrame(tick);
+      }, 160);
+    }, { capture: true, passive: true });
     window.addEventListener('resize', () => shown() && place(), { passive: true });
     window.addEventListener('blur', () => hide(true));
 

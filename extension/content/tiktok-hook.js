@@ -42,7 +42,8 @@
     const variants = [];
     for (const b of v.bitrateInfo || []) {
       const u = pickUrl(b.PlayAddr?.UrlList, /./);
-      if (u) variants.push({ url: u, height: Math.min(b.PlayAddr?.Height || 0, b.PlayAddr?.Width || 0) || b.PlayAddr?.Height || 0, bitrate: b.Bitrate || 0 });
+      const alt = (b.PlayAddr?.UrlList || []).filter((x) => typeof x === 'string' && x && x !== u).slice(0, 3);
+      if (u) variants.push({ url: u, alt, height: Math.min(b.PlayAddr?.Height || 0, b.PlayAddr?.Width || 0) || b.PlayAddr?.Height || 0, bitrate: b.Bitrate || 0, codec: typeof b.CodecType === 'string' ? b.CodecType : '' });
     }
     if (typeof v.playAddr === 'string' && v.playAddr) variants.push({ url: v.playAddr, height: Math.min(v.height || 0, v.width || 0), bitrate: v.bitrate || 0 });
     return { id: it.id, author, desc: (it.desc || '').slice(0, 300), images, variants };
