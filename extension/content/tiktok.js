@@ -46,8 +46,21 @@
   const fromStruct = (r) => ({
     id: r.id, author: typeof r.author === 'object' ? r.author?.uniqueId : r.author, desc: r.desc || '',
     images: (r.imagePost?.images || []).map((im) => ({ url: im.imageURL?.urlList?.[0], width: im.imageWidth, height: im.imageHeight })).filter((x) => x.url),
-    variants: []
+    variants: variantsOf(r.video), restricted: !!r.isContentClassified
   });
+
+  // same fields as tiktok-hook.js slim()
+  function variantsOf(v) {
+    const out = [];
+    for (const b of v?.bitrateInfo || []) {
+      const urls = (b.PlayAddr?.UrlList || []).filter((u) => typeof u === 'string' && u);
+      const h = b.PlayAddr?.Height || 0, w = b.PlayAddr?.Width || 0;
+      if (urls.length) out.push({ url: urls[0], alt: urls.slice(1, 4), height: Math.min(h, w) || h, bitrate: b.Bitrate || 0, codec: typeof b.CodecType === 'string' ? b.CodecType : '' });
+    }
+    if (typeof v?.playAddr === 'string' && v.playAddr) out.push({ url: v.playAddr, height: Math.min(v.height || 0, v.width || 0), bitrate: v.bitrate || 0 });
+    return out;
+  }
+  const hasMedia = (i) => !!(i?.images?.length || i?.variants?.length);
 
   // /photo/<id> pages don't embed the post, but /@user/video/<id> does (same id) — only used as a last resort.
   async function fetchStruct(id, author) {
@@ -97,9 +110,16 @@
       const r = rehydrated();
       if (r && r.id === id) info = fromStruct(r);
     }
-    if (!info || (!info.images?.length && /\/photo\//.test(location.pathname) && !info.variants?.length)) {
+    // No media in the page: ask TikTok again with this browser's own session (a restricted post is
+    // only a stub until the viewer is logged in).
+    if (!hasMedia(info)) {
       const r = await fetchStruct(id, info?.author || authorFallback(fav));
-      if (r) info = fromStruct(r);
+      const fresh = r && fromStruct(r);
+      if (fresh && (!info || hasMedia(fresh) || fresh.restricted)) info = { ...fresh, author: fresh.author || info?.author, desc: fresh.desc || info?.desc || '' };
+    }
+    // The helper has no TikTok login, so it can't get these either: say what to do instead.
+    if (info?.restricted && !hasMedia(info)) {
+      throw new Error('O TikTok só mostra este vídeo para quem está logado (conteúdo restrito). Entre na sua conta do TikTok neste navegador, recarregue a página e baixe de novo.');
     }
     const author = info?.author || authorFallback(fav) || 'tiktok';
     const title = (info?.desc || '').replace(/\s+/g, ' ').trim().slice(0, 120) || `${author} ${id}`;
@@ -119,6 +139,7 @@
       ytdlp: { url: `https://www.tiktok.com/@${author}/video/${id}` },
       direct: true, // the page's own no-watermark renditions, straight from the browser (helper only if that fails)
       fallbackItems,
+      restricted: !!info?.restricted,
       fallbackWarning: 'Helper não instalado: salvei a versão do player (pode ser de menor qualidade). Instale o helper para a máxima qualidade.'
     });
   }

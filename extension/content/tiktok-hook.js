@@ -7,8 +7,11 @@
   window.__mdlTT = true;
 
   const isItem = (it) => it && typeof it === 'object' && typeof it.id === 'string' && /^\d{6,}$/.test(it.id) && (it.video || it.imagePost);
+  // Restricted posts ("log in for access") first arrive as a stub with an empty video: {}
+  const hasMedia = (it) => !!(it.imagePost?.images?.length || it.video?.bitrateInfo?.length || it.video?.playAddr);
 
   function itemFrom(el) {
+    let stub = null;
     for (let n = el, up = 0; n && up < 8; n = n.parentElement, up++) {
       let key = null;
       for (const k in n) if (k.startsWith('__reactFiber$')) { key = k; break; }
@@ -18,12 +21,14 @@
         const p = f.memoizedProps;
         if (!p || typeof p !== 'object') continue;
         for (const c of [p.item, p.itemStruct, p.itemInfo?.itemStruct, p.data, p.video && p.video.id && p]) {
-          if (isItem(c)) return c;
+          if (!isItem(c) || (stub && c.id !== stub.id)) continue;
+          if (hasMedia(c)) return c;
+          stub = stub || c;
         }
       }
-      return null;
+      return stub;
     }
-    return null;
+    return stub;
   }
 
   function pickUrl(list, prefer) {
@@ -46,7 +51,7 @@
       if (u) variants.push({ url: u, alt, height: Math.min(b.PlayAddr?.Height || 0, b.PlayAddr?.Width || 0) || b.PlayAddr?.Height || 0, bitrate: b.Bitrate || 0, codec: typeof b.CodecType === 'string' ? b.CodecType : '' });
     }
     if (typeof v.playAddr === 'string' && v.playAddr) variants.push({ url: v.playAddr, height: Math.min(v.height || 0, v.width || 0), bitrate: v.bitrate || 0 });
-    return { id: it.id, author, desc: (it.desc || '').slice(0, 300), images, variants };
+    return { id: it.id, author, desc: (it.desc || '').slice(0, 300), images, variants, restricted: !!it.isContentClassified };
   }
 
   window.addEventListener('message', (e) => {

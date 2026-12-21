@@ -358,7 +358,17 @@ function watchJob(job) {
   port.postMessage({ type: 'watch', jobId: job.helperId });
 }
 
+// yt-dlp's login errors are long, in English and suggest command-line flags
+function friendlyError(msg) {
+  const m = String(msg || '');
+  if (/^\[TikTok\]/i.test(m) && /log ?in|logged[- ]in|--cookies/i.test(m)) {
+    return 'O TikTok só mostra este vídeo para quem está logado. Entre na sua conta neste navegador, recarregue a página e baixe de novo.';
+  }
+  return m;
+}
+
 function finishJob(job, ok, info) {
+  if (!ok) info = { ...info, error: friendlyError(info.error) };
   if (job.tabId != null) {
     api.tabs.sendMessage(job.tabId, { type: 'md:jobDone', jobId: job.jobId, ok, error: info.error, file: info.file }).catch(() => {});
   }
@@ -463,6 +473,8 @@ async function downloadPayload(payload, sender) {
       const items = await directItems(settings, payload.fallbackItems);
       if (items) return await downloadItems(settings, { ...payload, items }, meta, tabId);
     } catch (e) { console.warn('direct download failed, using the helper', e); }
+    // restricted post: yt-dlp isn't logged in and would only answer "Log in for access"
+    if (payload.restricted) throw new Error('O TikTok recusou o download deste vídeo restrito. Confira se você está logado no TikTok, recarregue a página e tente de novo.');
   }
 
   // 1) Jobs that require yt-dlp (YouTube, Reddit videos with audio, ...)
