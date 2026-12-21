@@ -9,7 +9,7 @@ const HAS_DOM = typeof document !== 'undefined'; // true on Firefox event page
 /* ------------------------------------------------------------------ */
 api.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === 'install') {
-    api.tabs.create({ url: api.runtime.getURL('options/options.html#welcome') });
+    api.tabs.create({ url: api.runtime.getURL('welcome/welcome.html') });
   }
   scheduleAlarms();
   if (details.reason === 'update') {
@@ -232,7 +232,7 @@ api.storage.local.get('mdExpectVersion').then(async ({ mdExpectVersion: want }) 
   await api.storage.local.remove('mdExpectVersion');
   const now = api.runtime.getManifest().version;
   if (isNewer(want, now)) {
-    notify('media downloader não atualizou', `Continua na ${now}. Baixe a versão ${want} no GitHub e rode o INSTALAR.bat de novo.`);
+    notify('media downloader não atualizou', `Continua na ${now}. Baixe a versão ${want} no GitHub (media-downloader-extensao.zip) e troque a pasta da extensão.`);
   }
 }).catch(() => {});
 
@@ -489,7 +489,7 @@ async function downloadPayload(payload, sender) {
       const res = await downloadItems(settings, { ...payload, items: payload.fallbackItems }, meta, tabId);
       return { ...res, warning: payload.fallbackWarning || 'Helper não instalado: vídeo salvo sem áudio. Instale o helper para áudio + máxima qualidade.' };
     }
-    api.tabs.create({ url: api.runtime.getURL('options/options.html#helper-setup') });
+    api.tabs.create({ url: api.runtime.getURL('welcome/welcome.html#helper') });
     throw new Error('Para baixar vídeos do YouTube/TikTok falta instalar o helper — abri o passo a passo numa nova aba.');
   }
 

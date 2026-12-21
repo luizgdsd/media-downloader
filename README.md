@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/luizgdsd/media-downloader/releases/latest/download/media-downloader.zip"><b>⬇️ Baixar media downloader (Windows)</b></a>
+  <a href="https://github.com/luizgdsd/media-downloader/releases/latest/download/media-downloader-extensao.zip"><b>⬇️ Baixar media downloader</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/luizgdsd/media-downloader/releases/latest">todas as versões</a>
 </p>
@@ -19,18 +19,23 @@
 
 ## ⬇️ Como baixar e instalar
 
-1. Clique em **[Baixar o instalador](https://github.com/luizgdsd/media-downloader/releases/latest/download/media-downloader-instalador.exe)** e dê **dois cliques** no `media-downloader-instalador.exe`.
-   - Se aparecer *"O Windows protegeu o computador"*: **Mais informações** → **Executar assim mesmo** (o instalador não é assinado, só isso).
-2. Ele instala tudo sozinho (sem administrador) e **abre a página de extensões do seu navegador** com o caminho já copiado.
-3. No navegador: ligue o **Modo do desenvolvedor** → **Carregar sem compactação** → **Ctrl+V** na barra de endereço → **Selecionar pasta**.
-4. Apareceu **"Pronto!"** na janelinha? É só usar — procure a seta **↓** nos posts.
+1. **[Baixe a extensão](https://github.com/luizgdsd/media-downloader/releases/latest/download/media-downloader-extensao.zip)** → botão direito no zip → **Extrair tudo**. Guarde a pasta extraída: ela é a extensão.
+2. No navegador, abra a página de extensões (`chrome://extensions`, `edge://extensions`…) → ligue o **Modo do desenvolvedor** → **Carregar sem compactação** → escolha a pasta `media-downloader-extensao`.
+3. Abre sozinha uma janela com o **passo a passo**. Primeiro, o helper: clique em **Copiar comando de instalação** e aperte **Win + R**, **Ctrl + V** e **Enter**. A janela preta fecha sozinha e a página **libera o próximo passo** assim que detecta o helper.
+4. Escolha onde salvar, fixe o ícone e pronto. Procure a seta **↓** nos posts.
 
-<sub>Prefere o zip? [media-downloader.zip](https://github.com/luizgdsd/media-downloader/releases/latest/download/media-downloader.zip) → botão direito → **Extrair tudo** → dois cliques em `INSTALAR.bat` dentro da pasta extraída.</sub>
+O comando, caso queira rodar na mão (sem administrador):
+
+```
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/luizgdsd/media-downloader/releases/latest/download/instalar-helper.ps1 | iex"
+```
+
+<sub>Prefere um instalador? O [media-downloader-helper.exe](https://github.com/luizgdsd/media-downloader/releases/latest/download/media-downloader-helper.exe) instala só o helper. O navegador e o Windows podem pedir confirmação porque o arquivo não é assinado: **Manter** e depois **Mais informações → Executar assim mesmo**.</sub>
 
 Funciona no **Chrome, Edge, Brave, Opera e Vivaldi** (Windows). Depois disso a extensão **se atualiza sozinha**.
 
-> Por que o passo 3 no navegador? O Chrome não deixa nenhum programa instalar extensões fora da Chrome Web Store
-> sozinho — então isso é feito por você, uma única vez.
+> Por que carregar sem compactação? O Chrome não deixa nenhum programa instalar extensões fora da Chrome Web Store
+> sozinho. Por isso esse passo é feito por você, uma única vez.
 
 ---
 
@@ -75,7 +80,7 @@ item visível · padrão do nome do arquivo · botões por site.
 Baixe `media-downloader-firefox-vX.Y.Z.zip` da Release:
 - Teste rápido: `about:debugging#/runtime/this-firefox` → **Carregar extensão temporária** → escolha o zip.
 - Permanente: Firefox Developer Edition / Nightly / LibreWolf com `xpinstall.signatures.required = false`.
-- Rode o `media-downloader-instalador.exe` também, para o helper (YouTube).
+- Para o helper (YouTube), rode o mesmo comando do passo 3.
 
 ## Para desenvolvedores
 

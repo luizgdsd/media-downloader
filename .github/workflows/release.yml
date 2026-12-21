@@ -33,6 +33,8 @@ jobs:
           (cd out && zip -qr "../media-downloader-${TAG}.zip" media-downloader)
           # stable name for the "download latest" link (releases/latest/download/media-downloader.zip)
           cp "media-downloader-${TAG}.zip" media-downloader.zip
+          # extension only, manifest at the root: "Extrair tudo" -> that folder is what you load unpacked
+          (cd extension && zip -qr ../media-downloader-extensao.zip .)
           # Firefox package: same files with the Gecko manifest, no offscreen document
           cp -r extension/. out/firefox/
           cp firefox/manifest.firefox.json out/firefox/manifest.json
@@ -50,19 +52,21 @@ jobs:
             media-downloader.zip
             media-downloader-${{ github.ref_name }}.zip
             media-downloader-firefox-${{ github.ref_name }}.zip
+            media-downloader-extensao.zip
 
-  # One-click installer: the release zip embedded in a small .exe (built with the csc that ships with Windows).
-  installer:
+  # Helper installer opened by the extension's welcome page (tiny .exe that fetches the latest package),
+  # plus the same thing as a one-line PowerShell command. Built with the csc that ships with Windows.
+  helper-installer:
     needs: build
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build and upload media-downloader-instalador.exe
+      - name: Build and upload media-downloader-helper.exe + instalar-helper.ps1
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download $env:GITHUB_REF_NAME -p media-downloader.zip -R $env:GITHUB_REPOSITORY
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1 -Zip media-downloader.zip -Out media-downloader-instalador.exe
-          if (-not (Test-Path media-downloader-instalador.exe)) { throw 'exe not built' }
-          gh release upload $env:GITHUB_REF_NAME media-downloader-instalador.exe --clobber -R $env:GITHUB_REPOSITORY
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1 -HelperOnly -Out media-downloader-helper.exe
+          if (-not (Test-Path media-downloader-helper.exe)) { throw 'exe not built' }
+          Copy-Item helper\instalar-helper.ps1 instalar-helper.ps1
+          gh release upload $env:GITHUB_REF_NAME media-downloader-helper.exe instalar-helper.ps1 --clobber -R $env:GITHUB_REPOSITORY

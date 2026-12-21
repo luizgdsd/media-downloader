@@ -164,10 +164,12 @@ async function init() {
   buildChoices();
   render();
 
-  const showWelcome = !settings.onboarded || location.hash === '#welcome' || location.hash === '#helper-setup';
-  $('#welcome').hidden = !showWelcome;
+  if (location.hash === '#welcome' || location.hash === '#helper-setup') {
+    location.replace(api.runtime.getURL(`welcome/welcome.html${location.hash === '#helper-setup' ? '#helper' : ''}`));
+    return;
+  }
+  $('#welcome').hidden = true; // the welcome wizard lives in welcome/welcome.html now
   wizard();
-  if (showWelcome && location.hash === '#helper-setup') goStep(3);
   $('#ext-id').textContent = api.runtime.id;
 
   for (const seg of $$('.seg[data-key]')) {

@@ -66,7 +66,7 @@ async function renderHelper() {
   } else {
     dot.className = 'dot warn';
     text.innerHTML = 'Helper não instalado — YouTube indisponível. <a href="#" id="how">Como instalar</a>';
-    $('#how').addEventListener('click', (e) => { e.preventDefault(); api.tabs.create({ url: api.runtime.getURL('options/options.html#helper-setup') }); window.close(); });
+    $('#how').addEventListener('click', (e) => { e.preventDefault(); api.tabs.create({ url: api.runtime.getURL('welcome/welcome.html#helper') }); window.close(); });
   }
 }
 

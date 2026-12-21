@@ -2,7 +2,7 @@
 # 1) copia os arquivos para %LOCALAPPDATA%\media-downloader
 # 2) instala o helper (yt-dlp, ffmpeg, runtime JS) e registra nos navegadores
 # 3) abre uma janela que guia a adicao da extensao no navegador e confirma quando ela conecta
-param([switch]$InPlace)
+param([switch]$InPlace, [switch]$HelperOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -22,7 +22,7 @@ trap {
   Write-Host ''
   Write-Host "  Algo deu errado: $($_.Exception.Message)" -ForegroundColor Yellow
   $ext = Join-Path $AppRoot 'extension'
-  if (Test-Path $ext) {
+  if (-not $HelperOnly -and (Test-Path $ext)) {
     Write-Host ''
     Write-Host '  Para terminar manualmente:' -ForegroundColor White
     Write-Host '   1. Abra a pagina de extensoes do navegador (chrome://extensions, edge://extensions, vivaldi://extensions...)'
@@ -40,7 +40,7 @@ trap {
 
 Clear-Host
 Write-Host ''
-Write-Host '  media downloader' -ForegroundColor White
+Write-Host $(if ($HelperOnly) { '  media downloader - instalando o helper' } else { '  media downloader' }) -ForegroundColor White
 Write-Host '  ----------------' -ForegroundColor DarkGray
 Write-Host ''
 
@@ -48,7 +48,8 @@ Write-Host ''
 if ($AppRoot -ne $SrcRoot) {
   Say "Copiando arquivos para $AppRoot ..."
   New-Item -ItemType Directory -Force -Path $AppRoot | Out-Null
-  foreach ($d in 'extension', 'helper', 'firefox') {
+  $dirs = if ($HelperOnly) { @('helper') } else { @('extension', 'helper', 'firefox') }
+  foreach ($d in $dirs) {
     $from = Join-Path $SrcRoot $d
     if (-not (Test-Path $from)) { continue }
     $to = Join-Path $AppRoot $d
@@ -59,7 +60,7 @@ if ($AppRoot -ne $SrcRoot) {
       Copy-Item -Recurse -Force $_.FullName $to
     }
   }
-  foreach ($f in 'README.md', 'LICENSE', 'build-firefox.ps1', 'INSTALAR.bat') {
+  foreach ($f in $(if ($HelperOnly) { @('README.md', 'LICENSE') } else { @('README.md', 'LICENSE', 'build-firefox.ps1', 'INSTALAR.bat') })) {
     $p = Join-Path $SrcRoot $f
     if (Test-Path $p) { Copy-Item -Force $p $AppRoot }
   }
@@ -75,6 +76,17 @@ try { Stop-Transcript | Out-Null } catch {}
 $ExtDir = Join-Path $AppRoot 'extension'
 $Marker = Join-Path $AppRoot 'helper\connected.json'
 Remove-Item -Force $Marker -ErrorAction SilentlyContinue
+
+# ---------------------------------------------------------------- so o helper (chamado pela pagina de boas-vindas da extensao)
+if ($HelperOnly) {
+  Write-Host ''
+  Write-Host '  Pronto! O helper esta instalado.' -ForegroundColor Green
+  Write-Host '  Volte ao navegador: a pagina de boas-vindas ja vai liberar o proximo passo.' -ForegroundColor White
+  Write-Host ''
+  Write-Host '  (esta janela fecha sozinha)' -ForegroundColor DarkGray
+  if (-not $env:MD_NO_GUI) { Start-Sleep -Seconds 6 }
+  exit 0
+}
 
 # ---------------------------------------------------------------- 3) janela guiada
 if ($env:MD_NO_GUI) { exit 0 }   # testes automaticos

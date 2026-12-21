@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>media downloader · boas-vindas</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+  <main class="stage">
+    <header class="top">
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15"/><path d="M6 13l6 6 6-6"/></svg></div>
+      <span class="brand">media downloader</span>
+      <ol class="dots" id="dots" aria-label="Progresso"></ol>
+    </header>
+
+    <!-- 1. helper -->
+    <section class="step" data-step="helper" hidden>
+      <p class="kicker" data-count></p>
+      <h1>Instale o helper</h1>
+      <p class="lead">Ele baixa os vídeos do YouTube e salva em qualquer pasta que você quiser. Leva menos de 1 minuto e não precisa de administrador.</p>
+
+      <div class="panel" id="h-start">
+        <button class="btn primary big" id="h-copy-cmd">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+          <span id="h-copy-label">Copiar comando de instalação</span>
+        </button>
+        <ol class="keys" id="h-keys">
+          <li><span class="n">1</span>Aperte <kbd>Win</kbd> + <kbd>R</kbd></li>
+          <li><span class="n">2</span>Cole com <kbd>Ctrl</kbd> + <kbd>V</kbd></li>
+          <li><span class="n">3</span>Aperte <kbd>Enter</kbd> e espere a janela preta fechar sozinha</li>
+        </ol>
+        <button class="link" id="h-exe-show">Prefiro baixar um instalador (.exe)</button>
+      </div>
+
+      <div class="panel" id="h-run" hidden>
+        <div class="row"><span class="spin" id="h-spin"></span><b id="h-title">Baixando o instalador…</b></div>
+        <p class="note" id="h-note"></p>
+        <div class="row gap" id="h-actions">
+          <button class="btn" id="h-open" hidden>Abrir instalador</button>
+          <button class="btn" id="h-keep" hidden>Manter arquivo</button>
+        </div>
+        <button class="link" id="h-cmd-show2">Voltar para o comando</button>
+      </div>
+
+      <code id="h-cmd-text" hidden>powershell -ExecutionPolicy Bypass -c "irm https://github.com/luizgdsd/media-downloader/releases/latest/download/instalar-helper.ps1 | iex"</code>
+
+      <div class="panel ok" id="h-done" hidden>
+        <div class="row"><span class="check">✓</span><b>Helper instalado</b></div>
+        <p class="note" id="h-done-info"></p>
+      </div>
+
+      <p class="note" id="h-other" hidden>O helper só existe para Windows. Todo o resto funciona normalmente sem ele.</p>
+
+      <footer class="actions">
+        <span class="live" id="h-live"><span class="dot warn"></span><span>Aguardando o helper…</span></span>
+        <button class="btn primary" data-next id="h-next" disabled>Continuar</button>
+      </footer>
+    </section>
+
+    <!-- 2. acesso (Firefox) -->
+    <section class="step" data-step="access" hidden>
+      <p class="kicker" data-count></p>
+      <h1>Permita o acesso aos sites</h1>
+      <p class="lead">O Firefox pede autorização para a extensão colocar o botão ↓ no Instagram, X, Reddit, YouTube e TikTok.</p>
+      <div class="panel">
+        <button class="btn primary big" id="a-grant">Permitir acesso</button>
+        <div class="row" id="a-ok" hidden><span class="check">✓</span><b>Acesso concedido</b></div>
+      </div>
+      <footer class="actions">
+        <button class="btn ghost" data-back>Voltar</button>
+        <button class="btn primary" data-next id="a-next" disabled>Continuar</button>
+      </footer>
+    </section>
+
+    <!-- 3. destino -->
+    <section class="step" data-step="dest" hidden>
+      <p class="kicker" data-count></p>
+      <h1>Onde salvar os downloads?</h1>
+      <p class="lead">Dá para mudar depois nas configurações.</p>
+      <div class="choices" id="d-choices"></div>
+      <p class="note" id="d-path" hidden></p>
+      <footer class="actions">
+        <button class="btn ghost" data-back>Voltar</button>
+        <button class="btn primary" data-next>Continuar</button>
+      </footer>
+    </section>
+
+    <!-- 4. fixar na barra -->
+    <section class="step" data-step="pin" hidden>
+      <p class="kicker" data-count></p>
+      <h1>Fixe o ícone na barra</h1>
+      <p class="lead">Assim você vê o andamento dos downloads com um clique.</p>
+      <div class="panel pinbox">
+        <div class="mock">
+          <span class="mock-url"></span>
+          <span class="mock-ic hl" title="Extensões"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4h4v3a2 2 0 1 0 4 0V4h2v6h-3a2 2 0 1 0 0 4h3v6h-6v-3a2 2 0 1 0-4 0v3H4v-6h3a2 2 0 1 0 0-4H4V4z"/></svg></span>
+        </div>
+        <ol class="mini">
+          <li>Clique no ícone de <b>quebra-cabeça</b> no canto da barra do navegador</li>
+          <li>Ache <b>media downloader</b> e clique no <b>alfinete</b> ao lado</li>
+        </ol>
+      </div>
+      <footer class="actions">
+        <button class="btn ghost" data-back>Voltar</button>
+        <button class="btn primary" data-next>Continuar</button>
+      </footer>
+    </section>
+
+    <!-- 5. pronto -->
+    <section class="step" data-step="done" hidden>
+      <p class="kicker" data-count></p>
+      <h1>Tudo pronto ✓</h1>
+      <p class="lead">Abra um post e clique na seta <b>↓</b> ao lado de curtir / compartilhar.</p>
+      <div class="sites">
+        <a href="https://www.instagram.com/" target="_blank">Instagram</a>
+        <a href="https://x.com/" target="_blank">X</a>
+        <a href="https://www.reddit.com/" target="_blank">Reddit</a>
+        <a href="https://www.youtube.com/" target="_blank">YouTube</a>
+        <a href="https://www.tiktok.com/" target="_blank">TikTok</a>
+      </div>
+      <footer class="actions">
+        <button class="btn ghost" id="f-options">Configurações</button>
+        <button class="btn primary" id="f-close">Fechar</button>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="welcome.js"></script>
+</body>
+</html>

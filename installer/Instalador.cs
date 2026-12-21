@@ -1,4 +1,5 @@
-// media downloader - instalador de 1 clique.
+// media downloader - instalador de 1 clique (com /define:HELPER: so o helper, aberto pela pagina de
+// boas-vindas da extensao).
 // Leva o pacote inteiro dentro de si (recurso "payload.zip"): extrai numa pasta temporaria e roda
 // helper\setup.ps1, que copia tudo para %LOCALAPPDATA%\media-downloader, instala o helper e abre a
 // janela que leva ao navegador. Sem o recurso (build de teste), baixa o pacote mais recente do GitHub.
@@ -21,9 +22,11 @@ static class Instalador
         {
             Directory.CreateDirectory(tmp);
             string zip = Path.Combine(tmp, "payload.zip");
+            string local = Environment.GetEnvironmentVariable("MD_PACKAGE"); // testes: pacote local
             using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             {
-                if (res != null)
+                if (!string.IsNullOrEmpty(local) && File.Exists(local)) File.Copy(local, zip, true);
+                else if (res != null)
                 {
                     using (FileStream f = File.Create(zip)) res.CopyTo(f);
                 }
@@ -40,7 +43,13 @@ static class Instalador
 
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
             if (!File.Exists(ps)) ps = "powershell.exe";
-            var psi = new ProcessStartInfo(ps, "-NoProfile -STA -ExecutionPolicy Bypass -File \"" + setup + "\"");
+#if HELPER
+            const string extra = " -HelperOnly";
+            Console.Title = "media downloader - helper";
+#else
+            const string extra = "";
+#endif
+            var psi = new ProcessStartInfo(ps, "-NoProfile -STA -ExecutionPolicy Bypass -File \"" + setup + "\"" + extra);
             psi.UseShellExecute = false; // mesma janela de console
             using (Process p = Process.Start(psi))
             {
