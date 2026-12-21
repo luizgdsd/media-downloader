@@ -79,6 +79,9 @@
   }
 
   function authorFallback(el) {
+    // video page / modal opened from a profile, search or explore: the URL names the post's author
+    const fromUrl = location.pathname.match(/^\/@([^/]+)\/(?:video|photo)\//)?.[1];
+    if (fromUrl && !el.closest('article')) return decodeURIComponent(fromUrl);
     const scope = el.closest('article, [data-e2e="anchoring-chrome-host"]') || document;
     const a = scope.querySelector('a[href^="/@"]');
     return a?.getAttribute('href').slice(2).split(/[/?]/)[0] || location.pathname.match(/^\/@([^/]+)/)?.[1] || null;
@@ -151,8 +154,11 @@
     const inner = clone.querySelector('button');
     const svg = clone.querySelector('svg');
     if (inner) inner.replaceWith(btn);
-    else if (svg) (svg.parentElement.tagName === 'SPAN' ? svg.parentElement : svg).replaceWith(btn);
-    else clone.prepend(btn);
+    else if (svg) {
+      // the icon's wrapper span, unless that span is the copy itself (browse/video page: Save is a bare span)
+      const holder = svg.parentElement !== clone && svg.parentElement.tagName === 'SPAN' ? svg.parentElement : svg;
+      holder.replaceWith(btn);
+    } else clone.prepend(btn);
 
     const label = clone.querySelector('strong');
     if (label) label.textContent = 'Baixar';
