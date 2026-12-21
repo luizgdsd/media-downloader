@@ -50,3 +50,19 @@ jobs:
             media-downloader.zip
             media-downloader-${{ github.ref_name }}.zip
             media-downloader-firefox-${{ github.ref_name }}.zip
+
+  # One-click installer: the release zip embedded in a small .exe (built with the csc that ships with Windows).
+  installer:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and upload media-downloader-instalador.exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:GITHUB_REF_NAME -p media-downloader.zip -R $env:GITHUB_REPOSITORY
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1 -Zip media-downloader.zip -Out media-downloader-instalador.exe
+          if (-not (Test-Path media-downloader-instalador.exe)) { throw 'exe not built' }
+          gh release upload $env:GITHUB_REF_NAME media-downloader-instalador.exe --clobber -R $env:GITHUB_REPOSITORY

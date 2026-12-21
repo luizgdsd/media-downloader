@@ -11,6 +11,12 @@ $AppRoot = if ($InPlace) { $SrcRoot } else { Join-Path $env:LOCALAPPDATA 'media-
 
 function Say($t, $c = 'Gray') { Write-Host "  $t" -ForegroundColor $c }
 
+# log de tudo o que aparece na tela (para descobrir o que deu errado em outro PC)
+New-Item -ItemType Directory -Force -Path $AppRoot -ErrorAction SilentlyContinue | Out-Null
+$LogFile = Join-Path $AppRoot 'install-log.txt'
+try { Start-Transcript -Path $LogFile -Force | Out-Null } catch {}
+Write-Host "  windows $([Environment]::OSVersion.Version)  powershell $($PSVersionTable.PSVersion)  pasta $SrcRoot" -ForegroundColor DarkGray
+
 # Qualquer erro inesperado: explica o passo manual em vez de fechar com texto vermelho.
 trap {
   Write-Host ''
@@ -26,8 +32,10 @@ trap {
     try { Start-Process explorer.exe "`"$ext`"" } catch {}
   }
   Write-Host ''
+  Write-Host "  Se precisar de ajuda, mande este arquivo: $LogFile" -ForegroundColor Gray
+  try { Stop-Transcript | Out-Null } catch {}
   Read-Host '  Enter para fechar' | Out-Null
-  exit 1
+  exit 2
 }
 
 Clear-Host
@@ -60,14 +68,16 @@ if ($AppRoot -ne $SrcRoot) {
 
 # ---------------------------------------------------------------- 2) helper
 $env:MD_NO_PAUSE = '1'
+# o registro do helper vem primeiro e e o que importa; downloads que falharem so geram aviso
 & (Join-Path $AppRoot 'helper\install.ps1')
-if (-not $?) { Say 'Falha ao instalar o helper.' 'Red'; Read-Host '  Enter para sair'; exit 1 }
+try { Stop-Transcript | Out-Null } catch {}
 
 $ExtDir = Join-Path $AppRoot 'extension'
 $Marker = Join-Path $AppRoot 'helper\connected.json'
 Remove-Item -Force $Marker -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------- 3) janela guiada
+if ($env:MD_NO_GUI) { exit 0 }   # testes automaticos
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 # Copiar para a area de transferencia nunca pode derrubar o instalador (ela pode estar ocupada por outro app).
@@ -135,7 +145,11 @@ $combo.DropDownStyle = 'DropDownList'
 $combo.Location = New-Object System.Drawing.Point(28, 114); $combo.Size = New-Object System.Drawing.Size(504, 28)
 $combo.BackColor = $card; $combo.ForeColor = $fg; $combo.FlatStyle = 'Flat'
 foreach ($b in $browsers) { [void]$combo.Items.Add($b.Name) }
-if ($combo.Items.Count) { $combo.SelectedIndex = 0 } else { [void]$combo.Items.Add('Nenhum navegador Chromium encontrado'); $combo.SelectedIndex = 0 }
+# navegador padrao do Windows primeiro
+$progId = try { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice' -ErrorAction Stop).ProgId } catch { '' }
+$defName = switch -Regex ($progId) { '^ChromeHTML' { 'Google Chrome' } '^MSEdge' { 'Microsoft Edge' } '^Brave' { 'Brave' } '^Opera' { 'Opera' } '^Vivaldi' { 'Vivaldi' } default { '' } }
+if ($combo.Items.Count -and $defName -and $combo.Items.Contains($defName)) { $combo.SelectedItem = $defName }
+elseif ($combo.Items.Count) { $combo.SelectedIndex = 0 } else { [void]$combo.Items.Add('Nenhum navegador Chromium encontrado'); $combo.SelectedIndex = 0 }
 $form.Controls.Add($combo)
 
 New-Label '1   Abra a pagina de extensoes do navegador' 28 160 380 24 $bold | Out-Null
@@ -195,5 +209,7 @@ $timer.Add_Tick({
   }
 })
 $timer.Start()
+# ja abre a pagina de extensoes do navegador escolhido (o caminho fica copiado para o passo 3)
+$form.Add_Shown({ if ($browsers) { $open.PerformClick(); $form.Activate() } })
 [void](Set-Clip $ExtDir)
 [void]$form.ShowDialog()

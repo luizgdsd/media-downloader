@@ -278,7 +278,19 @@ function Job-UpdateYtDlp {
 
 function Job-YtDlp($msg) {
   $yt = Find-Tool 'yt-dlp'
-  if (-not $yt) { throw 'yt-dlp nao encontrado. Rode install.ps1 novamente.' }
+  if (-not $yt) {
+    # the installer couldn't fetch it (antivirus / network at that moment): get it now, once
+    Send-Message @{ type = 'progress'; pct = 0 }
+    $yt = Join-Path $Bin 'yt-dlp.exe'
+    New-Item -ItemType Directory -Force -Path $Bin | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' -OutFile "$yt.part" -TimeoutSec 180; Move-Item -Force "$yt.part" $yt }
+    catch {
+      $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+      if (Test-Path $curl) { & $curl -fsSL -o "$yt.part" 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' 2>$null; if ($LASTEXITCODE -eq 0) { Move-Item -Force "$yt.part" $yt } }
+    }
+    if (-not (Test-Path $yt)) { throw 'Nao consegui baixar o yt-dlp (internet ou antivirus bloqueando). Rode o INSTALAR.bat de novo.' }
+  }
   $ff = Find-Tool 'ffmpeg'
   $out = Resolve-OutDir $msg
   $h = [string]$msg.quality
@@ -296,6 +308,8 @@ function Job-YtDlp($msg) {
     $format = 'b[format_id!=download][format_note!*=?watermark]/b'
     if ($h -and $h -ne 'max') { $res = "res:$h" }
   }
+  # no ffmpeg: video+audio can't be merged, so take the best single file (up to 720p on YouTube)
+  if (-not $ff) { $format = ($format -split '/' | Where-Object { $_ -notmatch '\+' }) -join '/'; if (-not $format) { $format = 'b' } }
   if ($msg.codec -eq 'h264') { $sort = "vcodec:h264,$res,fps,acodec:m4a" } else { $sort = "$res,fps,ext:mp4:m4a" }
 
   $a = @('--newline', '--progress', '--no-playlist', '--no-mtime', '--windows-filenames',
