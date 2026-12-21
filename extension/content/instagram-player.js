@@ -296,6 +296,7 @@
     const played = seek.querySelector('.mdl-played'), thumb = seek.querySelector('.mdl-thumb'), tip = seek.querySelector('.mdl-tip');
     let scrolling = false, scrollT = 0, placedTop = null;
     let video = null, hideT = 0, raf = 0, lastX = -1, lastY = -1, overUi = false, dragging = false, seeking = false, progRaf = 0;
+    let want = null, pressX = 0, moved = false; // seek bar drag: position not applied yet
     const shown = () => bar.classList.contains('mdl-show');
 
     // keep the site from reacting to clicks/keys on our controls
@@ -315,7 +316,7 @@
       const d = dur();
       if (!d) { timeEl.textContent = ''; seek.style.display = 'none'; return; }
       seek.style.display = '';
-      const t = video.currentTime;
+      const t = want ?? video.currentTime; // while dragging, follow the pointer
       timeEl.textContent = `${fmt(t)} / ${fmt(d)}`;
       const p = Math.min(100, Math.max(0, (t / d) * 100));
       played.style.width = `${p}%`;
@@ -400,6 +401,7 @@
       if (video === v) return;
       if (video) for (const ev of evs) video.removeEventListener(ev, render);
       video = v;
+      want = null;
       menu.classList.remove('mdl-open');
       if (video) { for (const ev of evs) video.addEventListener(ev, render); render(); }
     }
@@ -551,28 +553,74 @@
       tip.textContent = fmt(t);
       tip.style.left = `${Math.min(r.width - 18, Math.max(18, x - r.left))}px`;
     };
-    const seekTo = (t) => { if (video && dur()) { video.currentTime = Math.min(Math.max(0, t), dur() - 0.05); renderProgress(); } };
+    // Every currentTime change makes Instagram's player drop what it is loading and start over, so a
+    // click is exactly one seek. A drag previews only what is already loaded, one seek at a time;
+    // anything else waits for the release.
+    const seekTo = (t) => {
+      want = null;
+      if (video && dur()) { jump(video, Math.min(Math.max(0, t), dur() - 0.05)); renderProgress(); }
+    };
+    // Forward to a part that isn't loaded, Instagram's player first finishes the chunk it was
+    // downloading (up to several MB) and only then asks for the clicked part. Its own currentTime
+    // override does cancel that chunk, but only when something after the target is loaded. So: seek, let
+    // its "seeking" handler move the target, then repeat the assignment while reporting such a range.
+    let jumpId = 0;
+    function jump(v, t) {
+      const id = ++jumpId;
+      const ahead = () => {
+        const b = v.buffered, n = b.length;
+        return n > 0 && !loaded(t) && b.end(n - 1) < t && t + 1 < v.duration;
+      };
+      if (Object.getOwnPropertyDescriptor(v, 'currentTime')?.set && ahead()) {
+        v.addEventListener('seeking', () => setTimeout(() => {
+          if (id !== jumpId || v !== video || !v.seeking || !ahead() || Object.getOwnPropertyDescriptor(v, 'buffered')) return;
+          const b = v.buffered, n = b.length, end = v.duration;
+          const fake = { length: n + 1, start: (i) => (i === n ? t + 0.5 : b.start(i)), end: (i) => (i === n ? end : b.end(i)) };
+          try {
+            Object.defineProperty(v, 'buffered', { configurable: true, get: () => fake });
+            v.currentTime = t;
+          } catch {} finally { delete v.buffered; }
+        }, 0), { once: true });
+      }
+      v.currentTime = t;
+    }
+    const loaded = (t) => {
+      const b = video.buffered;
+      for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t <= b.end(i)) return true;
+      return false;
+    };
+    function dragTo(t) {
+      want = t;
+      renderProgress();
+      if (!video.seeking && video.buffered.length === 1 && loaded(t)) seekTo(t);
+    }
     seek.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !video || !dur()) return;
       e.preventDefault();
       seeking = true;
+      pressX = e.clientX;
+      moved = false;
       seek.classList.add('mdl-drag');
       try { seek.setPointerCapture(e.pointerId); } catch {}
       const t = timeAtX(e.clientX);
       showTip(e.clientX, t);
-      seekTo(t);
+      if (loaded(t)) seekTo(t); else { want = t; renderProgress(); }
       show();
     });
     seek.addEventListener('pointermove', (e) => {
       if (!video || !dur()) return;
       const t = timeAtX(e.clientX);
       showTip(e.clientX, t);
-      if (seeking) seekTo(t);
+      if (!seeking) return;
+      if (!moved && Math.abs(e.clientX - pressX) < 8) return; // hand jitter during a click
+      moved = true;
+      dragTo(t);
     });
     const endSeek = (e) => {
       if (!seeking) return;
       seeking = false;
       seek.classList.remove('mdl-drag');
+      if (want != null) seekTo(want);
       try { seek.releasePointerCapture(e.pointerId); } catch {}
       if (!overUi) scheduleHide(1500);
     };
