@@ -207,9 +207,16 @@
       const unit = unitOf(fav);
       if (!unit) continue;
       const bar = unit.parentElement;
-      if (bar.querySelector(':scope > .mdl-ttw')) continue;
+      const mine = bar.querySelector(':scope > .mdl-ttw');
+      const hasIcon = !!fav.querySelector('svg');
+      if (mine) {
+        // placed before TikTok loaded its icons: redo once they exist, to match their size and colour
+        if (!mine.hasAttribute('data-mdl-early') || !hasIcon || mine.querySelector('[data-state="busy"]')) continue;
+        mine.remove();
+      }
       const wrap = document.createElement('div');
       wrap.className = 'mdl-wrap mdl-ttw';
+      if (!hasIcon) wrap.setAttribute('data-mdl-early', '');
       // keep the same wrapper classes so spacing matches (e.g. DivActionItemAvailability)
       if (unit !== fav && unit.className) wrap.className += ` ${unit.className}`;
       wrap.appendChild(build(fav));
@@ -217,5 +224,5 @@
     }
   }
 
-  observe('tiktok', scan);
+  observe('tiktok', scan, FAV);
 })();

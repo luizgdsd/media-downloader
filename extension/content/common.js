@@ -233,7 +233,9 @@
   // Coalesces mutation bursts (trailing 120 ms, max wait 400 ms), ignores our own nodes,
   // pauses in background tabs and stops if the extension was reloaded.
   const scanners = new Set();
-  function observe(site, scan) {
+  // `instant` (selector): when nodes matching it are added, scan right away. Observer callbacks run
+  // before the browser paints, so the button shows up in the same frame as the site's own icons.
+  function observe(site, scan, instant = null) {
     let timer = null, first = 0;
     const alive = () => { try { return !!api.runtime?.id; } catch { return false; } };
     const run = () => {
@@ -250,6 +252,13 @@
       timer = setTimeout(run, t - first > 400 ? 0 : 120);
     };
     const mo = new MutationObserver((muts) => {
+      if (instant && !document.hidden) {
+        for (const m of muts) {
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1 && !n.classList.contains('mdl-wrap') && (n.matches(instant) || n.querySelector(instant))) { kick(true); return; }
+          }
+        }
+      }
       for (const m of muts) {
         for (const n of m.addedNodes) {
           if (n.nodeType === 1 && !(n.classList?.contains('mdl-btn') || n.classList?.contains('mdl-wrap'))) { kick(); return; }

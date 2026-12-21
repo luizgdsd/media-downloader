@@ -139,6 +139,43 @@
     return cell.parentElement && cell.parentElement.children.length === 1 ? cell.parentElement : cell;
   }
 
+  // The site menu's "Messages" uses the same paper-plane icon as a post's Share. The menu is the first
+  // ancestor holding the Home/Messages links, and it never contains a post.
+  function inSiteMenu(svg) {
+    const LINKS = 'a[href="/"], a[href^="/direct/"], a[href="/explore/"], a[href="/reels/"]';
+    for (let n = svg; n && n !== document.body; n = n.parentElement) {
+      if (n.matches('nav, [role="navigation"]')) return true;
+      if (n.matches('article, main, [role="main"], [role="dialog"]')) return false;
+      if (n.matches(LINKS) || n.querySelector(LINKS)) return !n.querySelector('article, main, [role="main"], video');
+    }
+    return false;
+  }
+
+  // Place the arrow left of Save but outside Save's own box: hovering that box opens "Collections".
+  function placeBeside(btn, save, share) {
+    let unit = cellOf(save);
+    while (unit.parentElement && !unit.parentElement.contains(share) && unit.parentElement.offsetWidth <= 60) unit = unit.parentElement;
+    const row = unit.parentElement;
+    if (!row || row.querySelector('.mdl-btn')) return;
+    const cs = getComputedStyle(row);
+    btn.style.alignSelf = 'center';
+    if (cs.display.includes('grid')) {
+      // share Save's grid cell, shifted left by Save's width
+      btn.style.gridColumn = unit.style.gridColumn = '-2 / -1';
+      btn.style.gridRow = unit.style.gridRow = '1';
+      btn.style.justifySelf = 'end';
+      btn.style.marginRight = `${unit.offsetWidth}px`;
+      unit.style.justifySelf = 'end';
+    } else {
+      if (!cs.display.includes('flex')) row.style.display = 'flex';
+      row.style.flexDirection = 'row';
+      row.style.alignItems = 'center';
+      btn.style.marginLeft = 'auto'; // keeps both at the right edge
+      unit.style.marginLeft = '0';
+    }
+    unit.before(btn);
+  }
+
   // Rail items are a bottom-aligned flex column where each item owns the space *below* it (margin-bottom).
   // Give the arrow the same spacing as the item it follows and centre it on the column.
   function alignRail(btn, ref, cell) {
@@ -171,7 +208,7 @@
     for (const svg of shares) {
       if (seen.has(svg) && svg.isConnected && svg.closest('[data-mdl-bar]')?.querySelector('.mdl-btn')) continue;
       seen.add(svg);
-      if (svg.closest('nav, [role="navigation"]')) continue;
+      if (inSiteMenu(svg)) continue;
       if (+(svg.getAttribute('height') || 24) < 18) continue;
       // nearest ancestor that also holds like/save = the action bar
       let bar = svg.parentElement;
@@ -208,16 +245,7 @@
         }
         save = save?.closest('svg') || save;
         if (save && !save.closest('.mdl-btn')) {
-          const saveCell = cellOf(save);
-          if (saveCell.previousElementSibling?.classList?.contains('mdl-btn')) continue;
-          saveCell.before(btn);
-          // Save's container is a block/column box: make it a row so the arrow sits beside the bookmark
-          const holder = saveCell.parentElement;
-          if (holder) {
-            holder.style.display = 'flex';
-            holder.style.flexDirection = 'row';
-            holder.style.alignItems = 'center';
-          }
+          placeBeside(btn, save, svg);
         } else {
           // no Save button (rare): append at the end of the bar
           bar.appendChild(btn);
