@@ -27,6 +27,38 @@ api.runtime.onInstalled.addListener(async (details) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Tabs that were already open when the extension (re)loaded            */
+/* ------------------------------------------------------------------ */
+// After an update the content scripts in open tabs are cut off: new posts get no button until the page
+// is refreshed. Firefox restarts them by itself; Chromium doesn't, so we do it.
+// storage.session is emptied on every (re)load, so this runs once per load, not per worker start.
+async function reviveOpenTabs() {
+  if (!api.scripting || !api.storage.session) return;
+  const { mdRevived } = await api.storage.session.get('mdRevived');
+  if (mdRevived) return;
+  await api.storage.session.set({ mdRevived: true });
+  for (const cs of api.runtime.getManifest().content_scripts) {
+    if (cs.world === 'MAIN') continue; // page hooks don't depend on the extension and are still running
+    const tabs = await api.tabs.query({ url: cs.matches, discarded: false });
+    for (const { id: tabId } of tabs) reviveTab(tabId, cs.js).catch((e) => console.debug('[media downloader] revive', e));
+  }
+}
+async function reviveTab(tabId, files) {
+  const [probe] = await api.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      if (window.MD) return true; // running normally
+      // buttons left behind by the old copy no longer work: drop them so new ones take their place
+      const roots = [document, ...[...document.querySelectorAll('shreddit-post')].map((p) => p.shadowRoot).filter(Boolean)];
+      for (const r of roots) r.querySelectorAll('.mdl-wrap, .mdl-bar, .mdl-btn, #mdl-style, #mdl-toast-host').forEach((n) => n.remove());
+      return false;
+    }
+  });
+  if (!probe?.result) await api.scripting.executeScript({ target: { tabId }, files });
+}
+reviveOpenTabs().catch((e) => console.warn(e));
+
+/* ------------------------------------------------------------------ */
 /* Helper (native messaging: yt-dlp + ffmpeg)                          */
 /* ------------------------------------------------------------------ */
 let helperCache = { at: 0, value: null };
