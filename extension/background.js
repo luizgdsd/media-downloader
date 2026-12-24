@@ -50,7 +50,7 @@ async function reviveTab(tabId, files) {
       if (window.MD) return true; // running normally
       // buttons left behind by the old copy no longer work: drop them so new ones take their place
       const roots = [document, ...[...document.querySelectorAll('shreddit-post')].map((p) => p.shadowRoot).filter(Boolean)];
-      for (const r of roots) r.querySelectorAll('.mdl-wrap, .mdl-bar, .mdl-btn, #mdl-style, #mdl-toast-host').forEach((n) => n.remove());
+      for (const r of roots) r.querySelectorAll('.mdl-wrap, .mdl-bar, .mdl-btn, #mdl-style, #mdl-toast-host, #mdl-menu-host').forEach((n) => n.remove());
       return false;
     }
   });
@@ -138,13 +138,22 @@ async function ensureOffscreen() {
   await creatingOffscreen;
 }
 
-async function worker(op, data) {
-  if (HAS_DOM) return media[op](data);
+const workerProgress = new Map(); // key -> callback
+async function worker(op, data, onProgress) {
+  if (HAS_DOM) return media[op](data, onProgress);
   await ensureOffscreen();
-  const r = await api.runtime.sendMessage({ target: 'md-offscreen', op, data });
-  if (r?.error) throw new Error(r.error);
-  return r;
+  const key = crypto.randomUUID();
+  if (onProgress) workerProgress.set(key, onProgress);
+  try {
+    const r = await api.runtime.sendMessage({ target: 'md-offscreen', op, data, key });
+    if (r?.error) throw new Error(r.error);
+    return r;
+  } finally { workerProgress.delete(key); }
 }
+api.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'md:workerProgress') workerProgress.get(msg.key)?.(msg.pct);
+  return false;
+});
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -468,8 +477,17 @@ async function browserDownload(settings, url, filename, meta) {
   return downloadId;
 }
 
-/** Decide output format for an item. */
-function plan(settings, item) {
+// For a GIF there is no point in decoding 4K: smallest H.264 rendition with at least 540 px on its short side.
+function gifSource(variants) {
+  const avc = variants.filter((v) => /264|avc/i.test(v.codec || ''));
+  const list = avc.length ? avc : variants;
+  const side = (v) => Math.min(v.height || 0, v.width || v.height || 0);
+  const enough = list.filter((v) => side(v) >= 540).sort((a, b) => side(a) - side(b) || (b.bitrate || 0) - (a.bitrate || 0));
+  return enough[0] || pickVariant(list, Infinity);
+}
+
+/** Decide output format for an item. `format` ('video' | 'gif') is what the user chose on the page. */
+function plan(settings, item, format) {
   const cap = qualityCap(settings);
   if (item.kind === 'image') {
     const v = pickVariant(item.variants, Infinity); // images: always the original/maximum
@@ -479,15 +497,17 @@ function plan(settings, item) {
     return { url: v.url, ext, convert: null };
   }
   if (item.kind === 'gif-file') {
+    if (format === 'video' && item.altMp4) return { url: item.altMp4, ext: 'mp4', convert: null };
     const v = pickVariant(item.variants, Infinity);
     return { url: v.url, ext: 'gif', convert: null };
   }
   if (item.kind === 'gif') {
     const v = pickVariant(item.variants, Infinity); // GIFs: always maximum
-    if (settings.gifMode === 'gif') return { url: v.url, ext: 'gif', convert: 'gif' };
+    if (format === 'gif') return { url: v.url, ext: 'gif', convert: 'gif' };
     return { url: v.url, ext: 'mp4', convert: null };
   }
   // video
+  if (format === 'gif') return { url: gifSource(item.variants).url, ext: 'gif', convert: 'gif', video: true };
   const v = pickVariant(item.variants, cap);
   return { url: v.url, ext: item.ext || 'mp4', convert: null, height: v.height };
 }
@@ -497,6 +517,8 @@ async function downloadPayload(payload, sender) {
   const tabId = sender?.tab?.id;
   const meta = { site: payload.site, author: payload.author, id: payload.id, title: payload.title, pageUrl: payload.pageUrl || sender?.tab?.url };
   const jobId = payload.jobId;
+
+  if (payload.format === 'gif' && payload.ytdlp) return downloadGif(settings, payload, meta, tabId);
 
   // 0) TikTok: the page already holds every no-watermark rendition (same set yt-dlp chooses from).
   //    Downloading it directly takes ~1-2 s instead of starting the helper + yt-dlp.
@@ -538,6 +560,42 @@ async function downloadPayload(payload, sender) {
   }
 
   return downloadItems(settings, payload, meta, tabId);
+}
+
+const GIF_HELPER = '1.1.0'; // first helper version that makes GIFs from videos
+async function requireGifHelper() {
+  let hs = await helperStatus();
+  if (!hs.ok || !hs.ffmpeg || isNewer(GIF_HELPER, hs.version || '0')) hs = await helperStatus(true); // may have just been updated
+  if (!hs.ok) {
+    api.tabs.create({ url: api.runtime.getURL('welcome/welcome.html#helper') });
+    throw new Error('Para fazer este GIF falta instalar o helper — abri o passo a passo numa nova aba.');
+  }
+  if (isNewer(GIF_HELPER, hs.version || '0')) throw new Error('Para fazer este GIF é preciso atualizar o helper: rode de novo o comando de instalação dele.');
+  if (!hs.ffmpeg) throw new Error('Para fazer este GIF falta o ffmpeg: rode de novo o comando de instalação do helper.');
+}
+
+/** GIF of a post that normally goes through yt-dlp: convert the page's own stream if there is one, else use the helper. */
+async function downloadGif(settings, payload, meta, tabId) {
+  if (payload.fallbackItems?.length) {
+    try {
+      const items = payload.direct
+        ? await directItems({ ...settings, codec: 'h264', videoQuality: '720' }, payload.fallbackItems)
+        : payload.fallbackItems;
+      if (items) return await downloadItems(settings, { ...payload, items }, meta, tabId);
+    } catch (e) {
+      if (payload.restricted || /1 minuto/.test(e.message)) throw e;
+      console.warn('GIF in the browser failed, using the helper', e);
+    }
+  }
+  await requireGifHelper();
+  const r = await helperOnce({
+    type: 'ytdlp', format: 'gif', url: payload.ytdlp.url,
+    outDir: settings.destMode === 'custom' && settings.customPath ? settings.customPath : null, subDir: relDir(settings, meta.site)
+  });
+  if (!r?.ok || !r.jobId) throw new Error(r?.message || 'O helper não respondeu.');
+  await addHistory({ site: meta.site, name: payload.title || payload.ytdlp.url, status: 'baixando', jobId: payload.jobId, pageUrl: meta.pageUrl });
+  await trackHelperJob({ helperId: r.jobId, jobId: payload.jobId, tabId, title: payload.title, startedAt: Date.now() });
+  return { ok: true, started: true };
 }
 
 // Pick the rendition for the user's quality/codec settings and make sure the CDN serves it
@@ -583,15 +641,16 @@ async function downloadItems(settings, payload, meta, tabId) {
   let finished = 0;
 
   const one = async (item, i) => {
-    const p = plan(settings, item);
+    const p = plan(settings, item, payload.format);
     const base = buildName(settings, { ...meta, id: item.id || meta.id }, item.index ?? i, items.length);
     const filename = `${base}.${p.ext}`;
 
     if (useHelperForFiles && helperOk) {
+      if (p.convert === 'gif') await requireGifHelper();
       const done = await helperJob({
         type: 'url', url: p.url, outDir: settings.customPath,
         subDir: settings.bySite ? (SITE_LABEL[meta.site] || meta.site) : '',
-        filename, convert: p.convert, referer: meta.pageUrl
+        filename, convert: p.convert, gifVideo: !!p.video, referer: meta.pageUrl
       });
       await addHistory({ site: meta.site, name: filename, status: 'concluído', path: done.file, pageUrl: meta.pageUrl });
       return done.file;
@@ -601,13 +660,14 @@ async function downloadItems(settings, payload, meta, tabId) {
     let finalName = filename;
     if (p.convert) {
       try {
-        const r = await worker(p.convert === 'png' ? 'toPng' : 'toGif', { url: p.url });
+        const r = await worker(p.convert === 'png' ? 'toPng' : 'toGif', { url: p.url, video: !!p.video },
+          (pct) => sendProgress(tabId, payload.jobId, Math.round((finished * 100 + pct) / items.length)));
         url = r.blobUrl;
         if (r.ext) finalName = `${base}.${r.ext}`;
       } catch (e) {
+        if (p.convert === 'gif') throw new Error(`Não consegui fazer o GIF: ${e.message}`); // chosen on purpose: don't hand over an MP4 instead
         console.warn('conversion failed, saving original', e);
-        const ext = p.convert === 'gif' ? 'mp4' : extFromUrl(p.url, 'jpg');
-        finalName = `${base}.${ext}`;
+        finalName = `${base}.${extFromUrl(p.url, 'jpg')}`;
       }
     }
     let id;

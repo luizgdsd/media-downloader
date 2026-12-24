@@ -145,6 +145,7 @@
       e.stopPropagation();
       e.stopImmediatePropagation();
       if (btn.dataset.state === 'busy') return;
+      if (menuClosed.btn === btn && Date.now() - menuClosed.at < 500) { menuClosed.btn = null; return; }
       setState(btn, 'busy');
       try {
         await onClick(btn, e);
@@ -173,8 +174,95 @@
     return r.result;
   }
 
-  /** Send a payload to the background and drive the button state. */
+  /* ---------------- "Vídeo / GIF" chooser (shadow DOM, isolated from site CSS) ---------------- */
+  const GIF_MAX_S = 60; // same limit as shared/media-worker.js and helper/host.ps1
+  let closeMenu = null, menuClosed = { btn: null, at: 0 };
+
+  const isVideo = (it) => it.kind === 'video' || it.kind === 'gif' || (it.kind === 'gif-file' && it.altMp4);
+
+  /** Resolves to 'video' | 'gif', or null if dismissed. */
+  function chooseFormat(btn, duration) {
+    closeMenu?.();
+    return new Promise((resolve) => {
+      const host = document.createElement('div');
+      host.id = 'mdl-menu-host';
+      host.style.cssText = 'position:fixed;z-index:2147483647;left:0;top:0';
+      const root = host.attachShadow({ mode: 'open' });
+      const tooLong = duration > GIF_MAX_S + 1;
+      root.innerHTML = `<style>
+        .m{display:flex;gap:4px;padding:5px;background:#0b0b0b;border:1px solid #2a2a2a;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);
+          font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fafafa}
+        button{all:unset;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:84px;padding:9px 14px;border-radius:10px;cursor:pointer}
+        button:hover,button:focus-visible{background:#262626}
+        button[disabled]{opacity:.45;cursor:default;background:none}
+        small{font-weight:500;font-size:11px;color:#a3a3a3;white-space:nowrap}
+      </style><div class="m" role="menu" aria-label="Baixar como">
+        <button role="menuitem" data-f="video">Vídeo<small>MP4</small></button>
+        <button role="menuitem" data-f="gif" ${tooLong ? 'disabled aria-disabled="true"' : ''}>GIF<small>${tooLong ? 'só até 1 min' : 'sem som'}</small></button>
+      </div>`;
+      document.documentElement.appendChild(host);
+
+      // above the button when there is room, otherwise below; always inside the window
+      const b = btn.getBoundingClientRect(), m = root.querySelector('.m').getBoundingClientRect();
+      const left = Math.min(innerWidth - m.width - 8, Math.max(8, b.left + b.width / 2 - m.width / 2));
+      const top = b.top - m.height - 8 >= 8 ? b.top - m.height - 8 : Math.min(innerHeight - m.height - 8, b.bottom + 8);
+      host.style.left = `${Math.round(left)}px`;
+      host.style.top = `${Math.round(top)}px`;
+
+      const inside = (e) => e.composedPath().includes(host);
+      const done = (v) => {
+        if (closeMenu !== dismiss) return;
+        closeMenu = null;
+        window.removeEventListener('pointerdown', onDown, true);
+        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('resize', dismiss);
+        host.remove();
+        resolve(v);
+      };
+      const dismiss = () => done(null);
+      // sites scroll inner parts (players, tickers) on their own: only close if the button really moved
+      const onScroll = () => {
+        if (btn.isConnected && Math.abs(btn.getBoundingClientRect().top - b.top) > 24) dismiss();
+      };
+      const onDown = (e) => {
+        if (inside(e)) return;
+        if (e.composedPath().includes(btn)) menuClosed = { btn, at: Date.now() }; // second click on the arrow only closes
+        dismiss();
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); dismiss(); return; }
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        const all = [...root.querySelectorAll('button:not([disabled])')];
+        all[(all.indexOf(root.activeElement) + 1) % all.length].focus();
+      };
+      closeMenu = dismiss;
+      root.addEventListener('click', (e) => {
+        const o = e.target.closest('button');
+        if (o && !o.disabled) done(o.dataset.f);
+      });
+      // the site must not take clicks on the menu as clicks on the post or outside its dialog
+      for (const ev of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart']) host.addEventListener(ev, (e) => e.stopPropagation());
+      window.addEventListener('pointerdown', onDown, true);
+      window.addEventListener('keydown', onKey, true);
+      window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+      window.addEventListener('resize', dismiss);
+      root.querySelector('button').focus({ preventScroll: true });
+    });
+  }
+
+  /** Ask for the format when there is video, send the payload to the background and drive the button state. */
   async function download(btn, payload) {
+    const videos = (payload.items || payload.fallbackItems || []).filter(isVideo);
+    if (videos.length || payload.ytdlp) {
+      setState(btn, 'idle');
+      const lengths = videos.map((v) => v.duration).filter((d) => d > 0);
+      const format = await chooseFormat(btn, payload.duration || (lengths.length ? Math.min(...lengths) : 0));
+      if (!format) return;
+      payload = { ...payload, format };
+      setState(btn, 'busy');
+    }
     const jobId = Math.random().toString(36).slice(2);
     jobs.set(jobId, btn);
     try {

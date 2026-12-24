@@ -44,7 +44,7 @@ Um botão de seta **↓** aparece ao lado dos botões de curtir/compartilhar de 
 | Mídia | Resultado |
 |---|---|
 | Foto | `.png` sem perdas, resolução original (ou formato original) |
-| GIF do X / Reddit | `.gif` animado de verdade (ou o `.mp4` original) |
+| Qualquer vídeo | ao clicar, você escolhe: **Vídeo** (`.mp4`) ou **GIF** (`.gif` animado, sem som, até 1 minuto) |
 | Vídeo | `.mp4` na maior resolução (ou no limite que você escolher) |
 | YouTube / Shorts | `.mp4` com vídeo + áudio na maior qualidade |
 | TikTok | vídeo `.mp4` **sem marca d'água** na maior qualidade, direto do navegador em 1–2 s · posts de fotos: todas as imagens |
@@ -72,7 +72,7 @@ Funciona no **Chrome, Edge, Brave, Opera e Vivaldi** (Windows). Firefox: veja ab
 ## Configurações
 
 Destino (Downloads/subpasta, perguntar sempre ou qualquer pasta do PC) · qualidade padrão de vídeo · codec do
-YouTube (melhor qualidade ou H.264 compatível) · PNG ou formato original · GIF ou MP4 · carrossel inteiro ou só o
+YouTube (melhor qualidade ou H.264 compatível) · PNG ou formato original · carrossel inteiro ou só o
 item visível · padrão do nome do arquivo · botões por site.
 
 ## Firefox

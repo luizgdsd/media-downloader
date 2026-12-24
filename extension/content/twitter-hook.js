@@ -25,7 +25,7 @@
     const screen = user?.core?.screen_name || user?.legacy?.screen_name;
     pending[tweet.rest_id] = {
       author: screen,
-      media: media.map((m) => ({ type: m.type, media_url_https: m.media_url_https, variants: m.video_info?.variants }))
+      media: media.map((m) => ({ type: m.type, media_url_https: m.media_url_https, variants: m.video_info?.variants, duration: m.video_info?.duration_millis }))
     };
     if (!timer) timer = setTimeout(flush, 50);
     return true;

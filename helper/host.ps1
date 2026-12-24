@@ -4,7 +4,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$VERSION = '1.0.0'
+$VERSION = '1.1.0'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Bin = Join-Path $Root 'bin'
 
@@ -276,6 +276,25 @@ function Job-UpdateYtDlp {
   Send-Message @{ ok = $true; ytdlp = $ver; log = ($out.Trim() -split "`n" | Select-Object -Last 1) }
 }
 
+# Same limits as shared/media-worker.js. $isVideo: ordinary video (scaled down) vs an X/Reddit "GIF" (full size).
+$GifMaxSeconds = 60
+function Convert-Gif([string]$ff, [string]$src, [string]$target, [bool]$isVideo) {
+  $info = (Invoke-Tool $ff @('-hide_banner', '-i', $src) $null).stderr
+  if ($info -notmatch 'Duration:\s*(\d+):(\d+):(\d+)') { throw 'Nao consegui ler o video para fazer o GIF.' }
+  $sec = [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3] + 1
+  if ($sec -gt $GifMaxSeconds + 2) { throw 'GIF so para videos de ate 1 minuto. Baixe como video.' }
+  $vf = ''
+  if ($isVideo) {
+    $cs = if ($sec -le 11) { 6 } elseif ($sec -le 21) { 8 } else { 10 }
+    $perFrame = [int](45000000 * $cs / 100 / $sec)
+    $k = "min(1,min(720/max(iw,ih),sqrt($perFrame/(iw*ih))))"
+    $vf = "fps=100/$cs,scale=w='trunc(iw*$k/2)*2':h='trunc(ih*$k/2)*2':flags=lanczos,"
+  }
+  $vf += 'split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle'
+  $r = Invoke-Tool $ff @('-y', '-loglevel', 'error', '-i', $src, '-an', '-vf', $vf, '-loop', '0', '-f', 'gif', $target) $null
+  if ($r.code -ne 0) { Remove-Item -Force -LiteralPath $target -ErrorAction SilentlyContinue; throw 'O ffmpeg nao conseguiu fazer o GIF.' }
+}
+
 function Job-YtDlp($msg) {
   $yt = Find-Tool 'yt-dlp'
   if (-not $yt) {
@@ -294,6 +313,13 @@ function Job-YtDlp($msg) {
   $ff = Find-Tool 'ffmpeg'
   $out = Resolve-OutDir $msg
   $h = [string]$msg.quality
+  $gif = [string]$msg.format -eq 'gif'
+  $finalDir = $out
+  if ($gif) {
+    if (-not $ff) { throw 'Falta o ffmpeg para fazer o GIF. Rode de novo o comando de instalacao do helper.' }
+    $out = Join-Path $script:JobDir 'src'   # the MP4 is only an intermediate
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+  }
 
   if ($h -and $h -ne 'max') {
     $format = "bv*[height<=$h]+ba/b[height<=$h]/bv*+ba/b"
@@ -308,6 +334,7 @@ function Job-YtDlp($msg) {
     $format = 'b[format_id!=download][format_note!*=?watermark]/b'
     if ($h -and $h -ne 'max') { $res = "res:$h" }
   }
+  if ($gif) { $format = 'bv*[height<=720][ext=mp4]/b[height<=720]/bv*[height<=1280]/bv*/b' }
   # no ffmpeg: video+audio can't be merged, so take the best single file (up to 720p on YouTube)
   if (-not $ff) { $format = ($format -split '/' | Where-Object { $_ -notmatch '\+' }) -join '/'; if (-not $format) { $format = 'b' } }
   if ($msg.codec -eq 'h264') { $sort = "vcodec:h264,$res,fps,acodec:m4a" } else { $sort = "$res,fps,ext:mp4:m4a" }
@@ -315,13 +342,14 @@ function Job-YtDlp($msg) {
   $a = @('--newline', '--progress', '--no-playlist', '--no-mtime', '--windows-filenames',
     '-f', $format, '-S', $sort,
     '--merge-output-format', 'mp4', '--remux-video', 'mp4',
-    '-P', $out, '-o', '%(title).150B [%(id)s].%(ext)s',
+    '-P', $out, '-o', $(if ($gif) { '%(title).80B [%(id)s].%(ext)s' } else { '%(title).150B [%(id)s].%(ext)s' }),
     '--progress-template', 'download:MDLP %(progress._percent_str)s',
     '--print', 'after_move:MDLF %(filepath)s')
   if ($ff) { $a += @('--ffmpeg-location', $ff) }
   $js = Find-JsRuntime
   if ($js) { $a += @('--js-runtimes', $js) }
   $a += @('--retries', '5', '--fragment-retries', '5', '--concurrent-fragments', '4')
+  if ($gif) { $a += @('--match-filters', "duration <=? $($GifMaxSeconds + 1)") }
   $a += @('--', [string]$msg.url)
 
   $script:final = $null
@@ -335,6 +363,7 @@ function Job-YtDlp($msg) {
       $script:final = $Matches[1].Trim()
     }
   }
+  if ($gif -and $r.code -eq 0 -and -not $script:final) { throw 'GIF so para videos de ate 1 minuto. Baixe como video.' }
   if ($r.code -ne 0 -or -not $script:final) {
     $err = ($r.stderr -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -Last 1)
     if (-not $err) { $err = "yt-dlp terminou com codigo $($r.code)" }
@@ -344,6 +373,12 @@ function Job-YtDlp($msg) {
       $err = 'Este post do TikTok nao tem video (post de fotos). Recarregue a pagina e tente de novo.'
     }
     throw $err.Trim()
+  }
+  if ($gif) {
+    $target = Get-UniquePath (Join-Path $finalDir ([IO.Path]::GetFileNameWithoutExtension($script:final) + '.gif'))
+    try { Convert-Gif $ff $script:final $target $true }
+    finally { Remove-Item -Recurse -Force -LiteralPath $out -ErrorAction SilentlyContinue }
+    $script:final = $target
   }
   Send-Message @{ type = 'done'; ok = $true; file = $script:final }
 }
@@ -359,22 +394,25 @@ function Job-Url($msg) {
 
   $convert = [string]$msg.convert
   $ff = Find-Tool 'ffmpeg'
+  if ($convert -eq 'gif') {
+    try {
+      if (-not $ff) { throw 'Falta o ffmpeg para fazer o GIF. Rode de novo o comando de instalacao do helper.' }
+      Convert-Gif $ff $tmp $target ([bool]$msg.gifVideo)
+    } finally { Remove-Item -Force -LiteralPath $tmp -ErrorAction SilentlyContinue }
+    Send-Message @{ type = 'done'; ok = $true; file = $target }
+    return
+  }
   if ($convert -and $ff) {
-    if ($convert -eq 'png') {
-      $r = Invoke-Tool $ff @('-y', '-loglevel', 'error', '-i', $tmp, '-frames:v', '1', $target) $null
-    } else {
-      $vf = 'split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a'
-      $r = Invoke-Tool $ff @('-y', '-loglevel', 'error', '-i', $tmp, '-vf', $vf, '-loop', '0', $target) $null
-    }
+    $r = Invoke-Tool $ff @('-y', '-loglevel', 'error', '-i', $tmp, '-frames:v', '1', $target) $null
     if ($r.code -eq 0) { Remove-Item -LiteralPath $tmp -Force }
     else {
-      $fallback = [IO.Path]::ChangeExtension($target, $(if ($convert -eq 'gif') { '.mp4' } else { '.jpg' }))
+      $fallback = [IO.Path]::ChangeExtension($target, '.jpg')
       Move-Item -LiteralPath $tmp (Get-UniquePath $fallback)
       $target = $fallback
     }
   } else {
     if ($convert) {
-      $target = Get-UniquePath ([IO.Path]::ChangeExtension($target, $(if ($convert -eq 'gif') { '.mp4' } else { '.jpg' })))
+      $target = Get-UniquePath ([IO.Path]::ChangeExtension($target, '.jpg'))
     }
     Move-Item -LiteralPath $tmp $target
   }

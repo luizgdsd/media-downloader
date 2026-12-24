@@ -19,7 +19,6 @@ export const DEFAULTS = {
   videoQuality: 'max',      // max | 2160 | 1440 | 1080 | 720 | 480 | 360
   codec: 'best',            // best | h264
   imageFormat: 'png',       // png | original
-  gifMode: 'gif',           // gif | mp4
   carousel: 'current',      // current | all
   filenamePattern: '{site}_{author}_{id}',
   notify: true,

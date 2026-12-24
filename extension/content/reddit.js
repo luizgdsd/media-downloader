@@ -47,7 +47,7 @@
       }
       if (!variants.length && rv.fallback_url) variants = [{ url: rv.fallback_url, height: rv.height, width: rv.width }];
       const isGif = !!rv.is_gif || (!hasAudio && d.preview?.reddit_video_preview === rv);
-      const item = { kind: isGif ? 'gif' : 'video', variants };
+      const item = { kind: isGif ? 'gif' : 'video', variants, duration: rv.duration };
       if (hasAudio && d.permalink) {
         return { ...base, ytdlp: { url: `https://www.reddit.com${d.permalink}` }, fallbackItems: [item] };
       }

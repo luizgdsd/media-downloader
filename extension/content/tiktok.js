@@ -46,7 +46,7 @@
   const fromStruct = (r) => ({
     id: r.id, author: typeof r.author === 'object' ? r.author?.uniqueId : r.author, desc: r.desc || '',
     images: (r.imagePost?.images || []).map((im) => ({ url: im.imageURL?.urlList?.[0], width: im.imageWidth, height: im.imageHeight })).filter((x) => x.url),
-    variants: variantsOf(r.video), restricted: !!r.isContentClassified
+    variants: variantsOf(r.video), duration: r.video?.duration || 0, restricted: !!r.isContentClassified
   });
 
   // same fields as tiktok-hook.js slim()
@@ -133,7 +133,7 @@
 
     // Video: yt-dlp picks the best non-watermarked rendition. Without the helper, fall back to the
     // web player's (also watermark-free) stream.
-    const fallbackItems = info?.variants?.length ? [{ kind: 'video', ext: 'mp4', id, variants: info.variants }] : undefined;
+    const fallbackItems = info?.variants?.length ? [{ kind: 'video', ext: 'mp4', id, variants: info.variants, duration: info.duration }] : undefined;
     return download(btn, {
       ...base,
       ytdlp: { url: `https://www.tiktok.com/@${author}/video/${id}` },

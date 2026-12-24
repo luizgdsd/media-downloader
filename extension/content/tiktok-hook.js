@@ -51,7 +51,7 @@
       if (u) variants.push({ url: u, alt, height: Math.min(b.PlayAddr?.Height || 0, b.PlayAddr?.Width || 0) || b.PlayAddr?.Height || 0, bitrate: b.Bitrate || 0, codec: typeof b.CodecType === 'string' ? b.CodecType : '' });
     }
     if (typeof v.playAddr === 'string' && v.playAddr) variants.push({ url: v.playAddr, height: Math.min(v.height || 0, v.width || 0), bitrate: v.bitrate || 0 });
-    return { id: it.id, author, desc: (it.desc || '').slice(0, 300), images, variants, restricted: !!it.isContentClassified };
+    return { id: it.id, author, desc: (it.desc || '').slice(0, 300), images, variants, duration: v.duration || 0, restricted: !!it.isContentClassified };
   }
 
   window.addEventListener('message', (e) => {

@@ -5,7 +5,8 @@
 import { encodeGif, buildPalette } from './gif-encoder.js';
 
 async function fetchBlob(url) {
-  const r = await fetch(url, { credentials: 'omit' });
+  // TikTok's CDN only serves the viewer's own session
+  const r = await fetch(url, { credentials: /\btiktok/.test(new URL(url).hostname) ? 'include' : 'omit' });
   if (!r.ok) throw new Error(`Falha ao baixar mídia (${r.status})`);
   return r.blob();
 }
@@ -50,8 +51,14 @@ async function seek(video, t) {
   await Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Tempo esgotado ao ler o vídeo')), 8000))]);
 }
 
-/** Short MP4 (X / Reddit "GIF") -> real animated GIF, full resolution, global 256-color palette. */
-export async function toGif({ url, maxFps = 25 }) {
+// Same limits as Convert-Gif in helper/host.ps1: a GIF is ~10x heavier than the same video.
+const GIF_MAX_S = 60, VIDEO_SIDE = 720, VIDEO_BUDGET = 45e6;
+
+/**
+ * MP4 -> real animated GIF, one global palette.
+ * X / Reddit "GIFs" keep their full resolution; ordinary videos (`video: true`) are scaled down.
+ */
+export async function toGif({ url, video: isVideo = false }, onProgress) {
   const blob = await fetchBlob(url);
   const src = URL.createObjectURL(blob);
   const video = document.createElement('video');
@@ -63,18 +70,18 @@ export async function toGif({ url, maxFps = 25 }) {
     await once(video, 'loadeddata');
     const duration = video.duration;
     if (!isFinite(duration) || duration <= 0) throw new Error('Duração inválida');
-    if (duration > 60) throw new Error('Vídeo longo demais para GIF');
+    if (duration > GIF_MAX_S + 1) throw new Error('GIF só para vídeos de até 1 minuto. Baixe como vídeo.');
 
     let w = video.videoWidth, h = video.videoHeight;
-    let fps = Math.min(maxFps, Math.max(5, Math.floor(900 / duration)));
+    // GIF timing is in 1/100 s: choose the delay first, so playback speed stays exact
+    const delayCs = isVideo ? (duration <= 10 ? 6 : duration <= 20 ? 8 : 10) : Math.max(4, Math.ceil(duration / 9));
+    const fps = 100 / delayCs;
     const frames = Math.max(1, Math.round(duration * fps));
-    // Keep memory reasonable for very large clips: cap total pixels ~ 250M.
-    const budget = 250e6;
-    if (w * h * frames > budget) {
-      const s = Math.sqrt(budget / (w * h * frames));
-      w = Math.max(2, Math.round(w * s));
-      h = Math.max(2, Math.round(h * s));
-    }
+    // cap total pixels: memory, and file size for ordinary videos
+    const budget = isVideo ? VIDEO_BUDGET : 250e6;
+    const s = Math.min(1, isVideo ? VIDEO_SIDE / Math.max(w, h) : 1, Math.sqrt(budget / (w * h * frames)));
+    w = Math.max(2, Math.round(w * s));
+    h = Math.max(2, Math.round(h * s));
 
     const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
@@ -93,15 +100,15 @@ export async function toGif({ url, maxFps = 25 }) {
       sctx.drawImage(video, 0, 0, sw, sh);
       samples.push(sctx.getImageData(0, 0, sw, sh).data);
     }
-    const palette = buildPalette(samples, 256);
+    const palette = buildPalette(samples, 255);
 
     // Pass 2: render + encode every frame (streamed, nothing kept in RGBA).
-    const delayCs = Math.max(2, Math.round(100 / fps));
     const encoder = encodeGif(w, h, palette);
     for (let i = 0; i < frames; i++) {
       await seek(video, Math.min(duration - 0.001, i / fps + 0.0001));
       ctx.drawImage(video, 0, 0, w, h);
       encoder.addFrame(ctx.getImageData(0, 0, w, h).data, delayCs);
+      if (i % 5 === 0) onProgress?.(Math.round((i / frames) * 100));
     }
     const gifBytes = encoder.finish();
     return { blobUrl: URL.createObjectURL(new Blob([gifBytes], { type: 'image/gif' })), ext: 'gif' };

@@ -47,7 +47,7 @@
 
   function toItem(m, index) {
     if (m.video_versions?.length) {
-      return { kind: 'video', index, id: m.code || m.pk,
+      return { kind: 'video', index, id: m.code || m.pk, duration: m.video_duration,
         variants: m.video_versions.map((v) => ({ url: v.url, width: v.width, height: v.height })) };
     }
     const c = m.image_versions2?.candidates || [];

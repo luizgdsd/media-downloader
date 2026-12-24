@@ -32,7 +32,7 @@
         return { kind: 'image', index: i, ext, variants: [{ url: `${base}?format=${ext}&name=orig` }] };
       }
       const variants = variantsFromVideo(m.variants || m.video_info?.variants);
-      return { kind: m.type === 'animated_gif' ? 'gif' : 'video', index: i, variants };
+      return { kind: m.type === 'animated_gif' ? 'gif' : 'video', index: i, variants, duration: (m.duration || m.video_info?.duration_millis || 0) / 1000 };
     }).filter((it) => it.variants.length);
   }
 
@@ -72,7 +72,7 @@
     const user = t.core?.user_results?.result;
     return {
       author: user?.core?.screen_name || user?.legacy?.screen_name,
-      media: (media || []).map((m) => ({ type: m.type, media_url_https: m.media_url_https, variants: m.video_info?.variants }))
+      media: (media || []).map((m) => ({ type: m.type, media_url_https: m.media_url_https, variants: m.video_info?.variants, duration: m.video_info?.duration_millis }))
     };
   }
 
@@ -118,7 +118,7 @@
     if (!src?.mediaDetails?.length) throw new Error('Não encontrei mídia neste post (pode ser privado ou sensível — abra o post e tente de novo).');
     return {
       author: src.user?.screen_name,
-      media: src.mediaDetails.map((m) => ({ type: m.type, media_url_https: m.media_url_https, variants: m.video_info?.variants }))
+      media: src.mediaDetails.map((m) => ({ type: m.type, media_url_https: m.media_url_https, variants: m.video_info?.variants, duration: m.video_info?.duration_millis }))
     };
   }
 

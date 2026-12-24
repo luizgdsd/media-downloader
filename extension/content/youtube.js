@@ -18,10 +18,17 @@
   const author = () =>
     document.querySelector('ytd-watch-metadata #owner #channel-name a, ytd-channel-name a')?.textContent?.trim();
 
+  // length of the video itself (an ad playing in the same element has its own)
+  function duration() {
+    const p = document.querySelector(location.pathname.startsWith('/shorts/') ? '#shorts-player' : '#movie_player');
+    const d = p && !p.classList.contains('ad-showing') ? p.querySelector('video')?.duration : 0;
+    return Number.isFinite(d) ? d : 0;
+  }
+
   async function handle(btn) {
     const v = currentVideo();
     if (!v) throw new Error('Abra um vídeo para baixar.');
-    await download(btn, { site: 'youtube', id: v.id, title: title(), author: author(), ytdlp: { url: v.url } });
+    await download(btn, { site: 'youtube', id: v.id, title: title(), author: author(), duration: duration(), ytdlp: { url: v.url } });
   }
 
   let ro;

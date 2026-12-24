@@ -126,7 +126,9 @@ function lzwEncode(indices, minCodeSize, w) {
 /** Streaming encoder. addFrame(rgba, delayCentiseconds); finish() -> Uint8Array */
 export function encodeGif(width, height, palette) {
   const w = new ByteWriter();
-  const pal = palette.slice(0, 256);
+  palette = palette.slice(0, 255); // the last index means "same as the previous frame"
+  const SAME = 255;
+  const pal = palette.slice();
   while (pal.length < 256) pal.push([0, 0, 0]);
 
   w.str('GIF89a');
@@ -155,12 +157,24 @@ export function encodeGif(width, height, palette) {
   };
 
   const indices = new Uint8Array(width * height);
+  const shown = new Uint8Array(width * height); // what is on screen after the previous frame
+  const near = (a, b) => {
+    const p = palette[a], q = palette[b];
+    return Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) <= 12; // video noise, not visible
+  };
+  const same = new Uint8Array(65536);
+  for (let a = 0; a < palette.length; a++) for (let b = 0; b < palette.length; b++) same[(a << 8) | b] = near(a, b) ? 1 : 0;
+  let first = true;
   return {
     addFrame(rgba, delayCs) {
       for (let i = 0, j = 0; j < indices.length; i += 4, j++) {
-        indices[j] = nearest(rgba[i], rgba[i + 1], rgba[i + 2]);
+        const c = nearest(rgba[i], rgba[i + 1], rgba[i + 2]);
+        if (!first && same[(c << 8) | shown[j]]) indices[j] = SAME;
+        else indices[j] = shown[j] = c;
       }
-      w.byte(0x21); w.byte(0xf9); w.byte(4); w.byte(0x04); w.u16(delayCs); w.byte(0); w.byte(0);
+      const transparent = first ? 0 : 1;
+      first = false;
+      w.byte(0x21); w.byte(0xf9); w.byte(4); w.byte(0x04 | transparent); w.u16(delayCs); w.byte(SAME); w.byte(0);
       w.byte(0x2c); w.u16(0); w.u16(0); w.u16(width); w.u16(height); w.byte(0);
       lzwEncode(indices, 8, w);
     },
