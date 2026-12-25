@@ -150,10 +150,12 @@
 
   const MEDIA_SEL = 'video, [data-press-control], img[src*="pbs.twimg.com/media/"], img[src*="tweet_video_thumb"], img[src*="ext_tw_video_thumb"], img[src*="amplify_video_thumb"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"]';
 
+  // Found through its reply button: X leaves role="group" out while every counter is zero (fresh comments).
   function actionBar(article) {
-    for (const g of article.querySelectorAll('[role="group"]:not([data-press-control])')) {
-      if (g.closest('[data-slot="embedded-tweet-frame"]')) continue;
-      if (g.querySelector(':scope > [data-engagement-action="reply"], [data-testid="reply"]')) return g;
+    for (const r of article.querySelectorAll('[data-engagement-action="reply"], [data-testid="reply"]')) {
+      if (r.closest('[data-slot="embedded-tweet-frame"]')) continue;
+      const bar = r.matches('[data-engagement-action]') ? r.parentElement : r.closest('[role="group"]');
+      if (bar) return bar;
     }
     return null;
   }
