@@ -21,7 +21,14 @@ api.runtime.onInstalled.addListener(async (details) => {
     api.contextMenus.create({
       id: 'md-download',
       title: 'Baixar com media downloader',
-      contexts: ['image', 'video', 'audio']
+      contexts: ['video', 'audio']
+    });
+    // Everywhere on the page, not just where the browser sees an image: that is the point (see image-menu.js)
+    api.contextMenus.create({
+      id: 'md-png',
+      title: 'Baixar imagem em PNG',
+      contexts: ['image', 'page', 'frame', 'link', 'selection', 'editable'],
+      documentUrlPatterns: ['http://*/*', 'https://*/*', 'file://*/*']
     });
   } catch (e) { console.warn(e); }
 });
@@ -39,6 +46,12 @@ async function reviveOpenTabs() {
   await api.storage.session.set({ mdRevived: true });
   for (const cs of api.runtime.getManifest().content_scripts) {
     if (cs.world === 'MAIN') continue; // page hooks don't depend on the extension and are still running
+    if (cs.all_frames) { // self-contained and leaves nothing on the page; guards itself against running twice
+      for (const { id: tabId } of await api.tabs.query({ url: ['http://*/*', 'https://*/*'], discarded: false })) {
+        api.scripting.executeScript({ target: { tabId, allFrames: true }, files: cs.js }).catch(() => {});
+      }
+      continue;
+    }
     const tabs = await api.tabs.query({ url: cs.matches, discarded: false });
     for (const { id: tabId } of tabs) reviveTab(tabId, cs.js).catch((e) => console.debug('[media downloader] revive', e));
   }
@@ -760,7 +773,7 @@ async function redditDash(dashUrl) {
 /* Messaging                                                           */
 /* ------------------------------------------------------------------ */
 const MESSAGE_TYPES = new Set(['md:download', 'md:twitterSyndication', 'md:redditDash', 'md:fetchJson',
-  'md:helperStatus', 'md:pickFolder', 'md:openFolder', 'md:getSettings', 'md:checkUpdate', 'md:applyUpdate']);
+  'md:helperStatus', 'md:pickFolder', 'md:openFolder', 'md:getSettings', 'md:checkUpdate', 'md:applyUpdate', 'md:imagePng']);
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.target === 'md-offscreen' || !MESSAGE_TYPES.has(msg.type)) return false;
@@ -774,6 +787,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       }
+      case 'md:imagePng': return downloadImagePng(sender.tab, sender.frameId);
       case 'md:helperStatus': return helperStatus(!!msg.force);
       case 'md:pickFolder': {
         const r = await helperOnce({ type: 'pick', initial: msg.initial || '' });
@@ -807,7 +821,120 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 /* ------------------------------------------------------------------ */
 /* Context menu: any image/video on any site                            */
 /* ------------------------------------------------------------------ */
+const siteOf = (host) => (/instagram/.test(host) ? 'instagram' : /(^|\.)(x|twitter)\.com$/.test(host) ? 'twitter'
+  : /reddit/.test(host) ? 'reddit' : /youtube/.test(host) ? 'youtube' : /tiktok/.test(host) ? 'tiktok' : 'web');
+
+/** Some hosts only serve a picture to their own pages: repeat the request saying which page it is on. */
+async function withReferer(url, pageUrl, fn) {
+  const dnr = api.declarativeNetRequest;
+  if (!dnr || !/^https?:/.test(pageUrl || '')) throw new Error('sem referer');
+  const id = 1 + Math.floor(Math.random() * 1e6);
+  await dnr.updateSessionRules({ addRules: [{
+    id,
+    action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: new URL(pageUrl).origin + '/' }] },
+    condition: { requestDomains: [new URL(url).hostname], tabIds: [-1], resourceTypes: ['xmlhttprequest', 'other'] } // our own requests, never the page's
+  }] });
+  try { return await fn(); } finally { await dnr.updateSessionRules({ removeRuleIds: [id] }); }
+}
+
+/** PNG of the image that was under the pointer. Tries the original file first; a screenshot is the last resort. */
+async function imagePngFrom(tab, frameId, srcUrl) {
+  const ask = (msg) => api.tabs.sendMessage(tab.id, msg, { frameId }).catch(() => null);
+  let list = await ask({ type: 'md:pickedImages' });
+  // the page has no copy of our script (e.g. a protected page): all we have is what the browser says
+  if (!list?.length && srcUrl) list = [{ type: 'url', urls: [srcUrl] }];
+  if (!list?.length) throw new Error('Não achei nenhuma imagem nesse ponto.');
+
+  for (const [index, c] of list.entries()) {
+    let blank = false;
+    const attempt = async (fn) => {
+      try {
+        const r = await fn();
+        if (r?.blank) blank = true;
+        return r?.blobUrl ? r : null;
+      } catch (e) { console.debug('[media downloader] png', e); return null; }
+    };
+    for (const url of c.urls) {
+      const r = await attempt(() => worker('imageToPng', { url }))
+        || (!blank && /^https?:/.test(url) && await attempt(() => withReferer(url, tab.url, () => worker('imageToPng', { url }))));
+      if (r) return { ...r, url };
+      if (blank) break;
+    }
+    if (!blank) {
+      const page = await ask({ type: 'md:readImage', index });
+      const r = page?.data && await attempt(() => worker('imageToPng', { url: page.data, credentials: 'omit' }));
+      if (r) return { ...r, url: c.urls[0] };
+    }
+    if (blank && c.type !== 'canvas') continue; // see-through shield: the real one is below
+    const rect = await ask({ type: 'md:imageRect', index });
+    const r = rect && await attempt(async () => worker('cropPng', { url: await api.tabs.captureVisibleTab(tab.windowId, { format: 'png' }), rect }));
+    if (r) return { ...r, url: c.urls[0], screenshot: true };
+    throw new Error('O site não deixou ler essa imagem.');
+  }
+  throw new Error('Não achei nenhuma imagem nesse ponto.');
+}
+
+const MOVE_HELPER = '1.2.0'; // first helper version that can move a finished download
+/** Custom folder: only the helper can write there, and only the browser has the picture. Download, then move. */
+async function moveToCustom(settings, downloadId, site, filename) {
+  const item = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('tempo esgotado')), 60000);
+    const check = async () => {
+      const [d] = await api.downloads.search({ id: downloadId });
+      if (d?.state === 'in_progress') return;
+      clearTimeout(timer);
+      api.downloads.onChanged.removeListener(onChange);
+      if (d?.state === 'complete') resolve(d); else reject(new Error('download interrompido'));
+    };
+    const onChange = (delta) => { if (delta.id === downloadId) check(); };
+    api.downloads.onChanged.addListener(onChange);
+    check();
+  });
+  const r = await helperOnce({ type: 'move', path: item.filename, outDir: settings.customPath, subDir: settings.bySite ? (SITE_LABEL[site] || site) : '', filename });
+  if (!r?.ok) throw new Error(r?.message || 'o helper não respondeu');
+  await updateHistory((h) => h.downloadId === downloadId, { status: 'concluído', path: r.file, downloadId: undefined });
+}
+
+async function downloadImagePng(tab, frameId = 0, srcUrl) {
+  const say = async (text, kind) => {
+    const ok = await api.tabs.sendMessage(tab.id, { type: 'md:imageNotice', text, kind }, { frameId: 0 }).catch(() => false);
+    if (!ok) notify('media downloader', text);
+  };
+  try {
+    const settings = await getSettings();
+    const png = await imagePngFrom(tab, frameId, srcUrl);
+    let host = 'web', name = '';
+    try { host = new URL(tab.url).hostname.replace(/^www\./, '') || 'web'; } catch {}
+    try { name = decodeURIComponent(new URL(png.url).pathname.split('/').pop()).replace(/\.\w{2,5}$/, ''); } catch {}
+    const site = siteOf(host);
+    const filename = `${buildName(settings, { site, author: host, id: name.length > 2 ? sanitize(name, 60) : Date.now().toString(36) }, 0, 1)}.png`;
+    const dir = relDir(settings, site);
+    let id;
+    try { id = await browserDownload(settings, png.blobUrl, dir ? `${dir}/${filename}` : filename, { site, pageUrl: tab.url }); }
+    catch (e) { worker('revoke', { url: png.blobUrl }).catch(() => {}); throw e; }
+    blobForDownload.set(id, png.blobUrl);
+
+    let warning = png.screenshot ? 'O site protege essa imagem: salvei um PNG do jeito que ela aparece na tela.' : '';
+    if (settings.destMode === 'custom' && settings.customPath) {
+      try {
+        let hs = await helperStatus();
+        if (hs.ok && isNewer(MOVE_HELPER, hs.version || '0')) hs = await helperStatus(true);
+        if (!hs.ok || isNewer(MOVE_HELPER, hs.version || '0')) throw new Error('helper ausente ou antigo');
+        await moveToCustom(settings, id, site, filename);
+      } catch (e) {
+        console.warn(e);
+        warning = `${warning} Ficou em Downloads: para usar a sua pasta é preciso o helper atualizado.`.trim();
+      }
+    }
+    await say(warning || 'Imagem baixada em PNG', warning ? 'warn' : 'ok');
+  } catch (e) {
+    if (/cancel/i.test(e?.message)) return; // closed the "save as" window
+    await say(String(e?.message || e), 'err');
+  }
+}
+
 api.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === 'md-png') { await downloadImagePng(tab, info.frameId, info.srcUrl); return; }
   if (info.menuItemId !== 'md-download') return;
   const src = info.srcUrl;
   if (!src || src.startsWith('blob:')) {
@@ -816,13 +943,11 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
   }
   let host = 'web';
   try { host = new URL(info.pageUrl || src).hostname.replace(/^www\./, ''); } catch {}
-  const site = /instagram/.test(host) ? 'instagram' : /(x|twitter)\.com/.test(host) ? 'twitter'
-    : /reddit/.test(host) ? 'reddit' : /youtube/.test(host) ? 'youtube' : /tiktok/.test(host) ? 'tiktok' : 'web';
-  const kind = info.mediaType === 'image' ? (extFromUrl(src, '') === 'gif' ? 'gif-file' : 'image') : 'video';
+  const site = siteOf(host);
   try {
     await downloadPayload({
       site, author: host, id: Date.now().toString(36), pageUrl: info.pageUrl,
-      items: [{ kind, variants: [{ url: src }] }]
+      items: [{ kind: 'video', variants: [{ url: src }] }]
     }, { tab });
   } catch (e) {
     notify('media downloader', String(e.message || e));

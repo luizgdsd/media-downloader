@@ -4,7 +4,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$VERSION = '1.1.0'
+$VERSION = '1.2.0'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Bin = Join-Path $Root 'bin'
 
@@ -383,6 +383,15 @@ function Job-YtDlp($msg) {
   Send-Message @{ type = 'done'; ok = $true; file = $script:final }
 }
 
+# Picture the browser has just downloaded -> the user's own folder.
+function Job-Move($msg) {
+  $src = [string]$msg.path
+  if (-not (Test-Path -LiteralPath $src -PathType Leaf) -or [IO.Path]::GetExtension($src) -ne '.png') { throw 'Arquivo nao encontrado.' }
+  $target = Get-UniquePath (Join-Path (Resolve-OutDir $msg) ([IO.Path]::GetFileName([string]$msg.filename)))
+  Move-Item -LiteralPath $src -Destination $target
+  Send-Message @{ type = 'done'; ok = $true; file = $target }
+}
+
 function Job-Url($msg) {
   $out = Resolve-OutDir $msg
   $target = Get-UniquePath (Join-Path $out ([string]$msg.filename))
@@ -554,6 +563,7 @@ try {
     'status' { Job-Status $msg }
     'watch' { Job-Watch $msg }
     'url'   { Job-Url $msg }
+    'move'  { Job-Move $msg }
     'pick'  { Job-Pick $msg }
     'open'  { Job-Open $msg }
     default { Send-Message @{ type = 'error'; ok = $false; message = "tipo desconhecido: $($msg.type)" } }

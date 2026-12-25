@@ -17,22 +17,70 @@ export async function toPng({ url }) {
   if (blob.type === 'image/png') return { blobUrl: URL.createObjectURL(blob), ext: 'png' };
   if (blob.type === 'image/gif') return { blobUrl: URL.createObjectURL(blob), ext: 'gif' };
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  let png;
-  if (typeof OffscreenCanvas !== 'undefined') {
-    const oc = new OffscreenCanvas(bmp.width, bmp.height);
-    oc.getContext('2d').drawImage(bmp, 0, 0);
-    png = await oc.convertToBlob({ type: 'image/png' });
-  } else {
-    const canvas = document.createElement('canvas');
-    canvas.width = bmp.width;
-    canvas.height = bmp.height;
-    canvas.getContext('2d').drawImage(bmp, 0, 0);
-    png = await new Promise((res, rej) =>
-      canvas.toBlob((b) => (b ? res(b) : rej(new Error('Falha ao gerar PNG'))), 'image/png'));
-    canvas.width = 0;
-  }
+  const blobUrl = await canvasPng(bmp, 0, 0, bmp.width, bmp.height);
   bmp.close?.();
-  return { blobUrl: URL.createObjectURL(png), ext: 'png' };
+  return { blobUrl, ext: 'png' };
+}
+
+/** Any picture (webp, avif, jpg, svg, first frame of a gif...) -> PNG, whatever the server calls it. */
+export async function imageToPng({ url, credentials = 'include' }) {
+  const r = await fetch(url, { credentials });
+  if (!r.ok) throw new Error(`Falha ao baixar a imagem (${r.status})`);
+  const blob = await r.blob();
+  const head = await blob.slice(0, 1024).text();
+  const isSvg = /svg/.test(blob.type) || (/^\s*(<\?xml|<!--|<svg|<!doctype svg)/i.test(head) && /<svg/i.test(head));
+  const pic = isSvg ? await svgPicture(await blob.text()) : await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  try {
+    // a fully transparent picture is a shield over the real one
+    canvas.width = canvas.height = 32;
+    const probe = canvas.getContext('2d', { willReadFrequently: true });
+    probe.drawImage(pic, 0, 0, 32, 32);
+    if (!probe.getImageData(0, 0, 32, 32).data.some((v, i) => i % 4 === 3 && v)) return { blank: true };
+    if (blob.type === 'image/png' && head.startsWith('\ufffdPNG')) return { blobUrl: URL.createObjectURL(blob) };
+    return { blobUrl: await canvasPng(pic, 0, 0, pic.width, pic.height) };
+  } finally { pic.close?.(); canvas.width = 0; }
+}
+
+/** Pixels -> PNG. In a hidden document toBlob()/convertToBlob() wait a full second for idle time; toDataURL() doesn't. */
+async function canvasPng(pic, x, y, w, h) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d').drawImage(pic, x, y, w, h, 0, 0, w, h);
+  try {
+    let png;
+    try { png = await (await fetch(canvas.toDataURL('image/png'))).blob(); } catch {}
+    if (!png?.size || png.type !== 'image/png') png = await new Promise((res) => canvas.toBlob(res, 'image/png')); // too big for a data: address
+    if (!png) throw new Error('Falha ao gerar o PNG');
+    return URL.createObjectURL(png);
+  } finally { canvas.width = 0; }
+}
+
+/** Vector art has no size of its own: render it sharp, at least 1024 px on the long side. */
+async function svgPicture(text) {
+  const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+  if (svg.localName !== 'svg') throw new Error('SVG inválido');
+  const num = (v) => (/^[\d.]+(px)?$/.test(v || '') ? parseFloat(v) : 0);
+  const box = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  let w = num(svg.getAttribute('width')) || box[2] || 300, h = num(svg.getAttribute('height')) || box[3] || 150;
+  if (box.length !== 4) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const k = Math.min(8192, Math.max(1024, w, h)) / Math.max(w, h);
+  w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+  svg.setAttribute('width', w);
+  svg.setAttribute('height', h);
+  const img = new Image(w, h);
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+  await img.decode();
+  return img;
+}
+
+/** Cut one picture out of a screenshot of the tab (`rect` in page pixels). */
+export async function cropPng({ url, rect }) {
+  const pic = await createImageBitmap(await (await fetch(url)).blob());
+  const k = pic.width / rect.vw;
+  return { blobUrl: await canvasPng(pic, Math.round(rect.x * k), Math.round(rect.y * k),
+    Math.max(1, Math.round(rect.w * k)), Math.max(1, Math.round(rect.h * k))) };
 }
 
 function once(el, ev) {

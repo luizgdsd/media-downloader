@@ -49,6 +49,7 @@ Um botão de seta **↓** aparece ao lado dos botões de curtir/compartilhar de 
 | YouTube / Shorts | `.mp4` com vídeo + áudio na maior qualidade |
 | TikTok | vídeo `.mp4` **sem marca d'água** na maior qualidade, direto do navegador em 1–2 s · posts de fotos: todas as imagens |
 | Controles no Instagram | pausar, barra de progresso, velocidade (0.5x–2x), tela cheia e volume que **não reseta** ao passar de vídeo/reel |
+| Qualquer imagem, em qualquer site | botão direito → **Baixar imagem em PNG**: webp, avif, svg, imagens de fundo, cobertas ou que não dá para selecionar |
 | Galerias / carrosséis | todas as fotos de uma vez, em paralelo |
 
 Funciona no **Chrome, Edge, Brave, Opera e Vivaldi** (Windows). Firefox: veja abaixo.
